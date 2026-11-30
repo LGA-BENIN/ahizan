@@ -4,10 +4,11 @@ import { getAssetUrl } from '@/lib/vendure/api-utils';
 import { LottiePreloader } from '@/components/shared/animations/LottiePreloader';
 
 export function AhizanPreloader({ config }: { config: any }) {
-    const isConfigDisabled = config?.preloader?.type === 'none';
-    const [status, setStatus] = useState<'drawing' | 'pulse-final' | 'fading' | 'hidden'>(
-        isConfigDisabled ? 'hidden' : 'drawing'
-    );
+    const preloaderConfig = config?.preloader;
+    const isConfigDisabled = !preloaderConfig || !preloaderConfig.type || preloaderConfig.type === 'none';
+
+    const [mounted, setMounted] = useState(false);
+    const [status, setStatus] = useState<'drawing' | 'pulse-final' | 'fading' | 'hidden'>('hidden');
     const hasRunRef = useRef(false);
     const videoRef = useRef<HTMLVideoElement>(null);
 
@@ -22,15 +23,12 @@ export function AhizanPreloader({ config }: { config: any }) {
         setStatus('fading');
         setTimeout(() => {
             setStatus('hidden');
-            const el = document.getElementById('ahizan-preloader-root');
-            if (el && el.parentNode) {
-                el.parentNode.removeChild(el);
-            }
         }, 180);
     }, []);
 
     useEffect(() => {
-        if (typeof window === 'undefined') return;
+        setMounted(true);
+        if (isConfigDisabled) return;
 
         // 1. Session check: if already seen, hide instantly
         try {
@@ -44,6 +42,8 @@ export function AhizanPreloader({ config }: { config: any }) {
             return;
         }
 
+        setStatus('drawing');
+
         // 2. iOS Safari bfcache listener (swipe back/forward)
         const handlePageShow = (e: PageTransitionEvent) => {
             if (e.persisted) {
@@ -52,19 +52,19 @@ export function AhizanPreloader({ config }: { config: any }) {
         };
         window.addEventListener('pageshow', handlePageShow);
 
-        // 3. Fast sequence: pulse-final at 280ms, then dismiss at 420ms
+        // 3. Fast sequence: pulse-final at 60ms, then dismiss at 140ms
         const pulseTimer = setTimeout(() => {
             setStatus('pulse-final');
-        }, 280);
+        }, 60);
 
         const dismissTimer = setTimeout(() => {
             dismiss();
-        }, 420);
+        }, 140);
 
-        // 4. Absolute safety timer: 600ms max under all conditions
+        // 4. Absolute safety timer: 200ms max under all conditions
         const safetyTimer = setTimeout(() => {
             dismiss();
-        }, 600);
+        }, 200);
 
         return () => {
             clearTimeout(pulseTimer);
@@ -72,17 +72,17 @@ export function AhizanPreloader({ config }: { config: any }) {
             clearTimeout(safetyTimer);
             window.removeEventListener('pageshow', handlePageShow);
         };
-    }, [dismiss]);
+    }, [dismiss, isConfigDisabled]);
 
-    const type = config?.preloader?.type || 'default';
-    const mediaUrl = config?.preloader?.url ? getAssetUrl(config.preloader.url) : null;
-    const bgColor = config?.preloader?.bgColor || '#ffffff';
-    const bgOpacity = config?.preloader?.bgOpacity !== undefined ? config.preloader.bgOpacity : 1.0;
-    const bgBlur = config?.preloader?.bgBlur || 0;
-    const size = config?.preloader?.size || 240;
-    const loop = config?.preloader?.loop !== false;
-    const speed = config?.preloader?.speed || 1.0;
-    const transitionType = config?.preloader?.transitionType || 'fade';
+    const type = preloaderConfig?.type || 'none';
+    const mediaUrl = preloaderConfig?.url ? getAssetUrl(preloaderConfig.url) : null;
+    const bgColor = preloaderConfig?.bgColor || '#ffffff';
+    const bgOpacity = preloaderConfig?.bgOpacity !== undefined ? preloaderConfig.bgOpacity : 1.0;
+    const bgBlur = preloaderConfig?.bgBlur || 0;
+    const size = preloaderConfig?.size || 240;
+    const loop = preloaderConfig?.loop !== false;
+    const speed = preloaderConfig?.speed || 1.0;
+    const transitionType = preloaderConfig?.transitionType || 'fade';
 
     // Appliquer la vitesse de lecture sur l'élément vidéo
     useEffect(() => {
@@ -95,7 +95,7 @@ export function AhizanPreloader({ config }: { config: any }) {
         }
     }, [speed, status, type]);
 
-    if (type === 'none' || status === 'hidden') return null;
+    if (!mounted || isConfigDisabled || type === 'none' || status === 'hidden') return null;
 
     // Validation stricte de la couleur hex pour des raisons de sécurité
     const isValidHex = (hex: string) => /^#([0-9a-fA-F]{3,8})$/.test(hex);
@@ -122,7 +122,7 @@ export function AhizanPreloader({ config }: { config: any }) {
     };
 
     // Transition styles
-    let transitionClass = 'transition-opacity duration-700';
+    let transitionClass = 'transition-opacity duration-200';
     let statusClass = 'opacity-100 translate-y-0 scale-100';
 
     if (transitionType === 'slide-up') {
@@ -145,8 +145,11 @@ export function AhizanPreloader({ config }: { config: any }) {
             id="ahizan-preloader-root"
             onClick={dismiss}
             onTouchStart={dismiss}
-            className={`fixed inset-0 z-[99999] flex items-center justify-center cursor-pointer select-none ${transitionClass} ${statusClass}`}
-            style={overlayStyle}
+            className={`fixed inset-0 z-[99999] pointer-events-none flex items-center justify-center select-none ${transitionClass} ${statusClass}`}
+            style={{
+                ...overlayStyle,
+                pointerEvents: 'none',
+            }}
             title="Passer"
         >
             {type === 'default' && (

@@ -22,7 +22,7 @@ export const metadata: Metadata = {
 };
 
 import { getPageContent, getPreviewHabillageContent } from "@/lib/vendure/cms-queries";
-import { getTopCollections } from "@/lib/vendure/cached";
+import { getTopCollections, getFeaturedProductsCached } from "@/lib/vendure/cached";
 import { Suspense } from "react";
 import { unstable_noStore as noStore } from "next/cache";
 
@@ -33,9 +33,10 @@ async function HomeContent({ presetId }: { presetId?: string }) {
     if (presetId) {
         noStore();
     }
-    const [page, collectionsTree] = await Promise.all([
+    const [page, collectionsTree, initialProducts] = await Promise.all([
         presetId ? getPreviewHabillageContent(presetId).catch(() => null) : getPageContent('home').catch(() => null),
-        getTopCollections().catch(() => [])
+        getTopCollections().catch(() => []),
+        getFeaturedProductsCached(12).catch(() => [])
     ]);
     const sections = page?.sections || [];
 
@@ -52,7 +53,7 @@ async function HomeContent({ presetId }: { presetId?: string }) {
         }))
     }));
 
-    return <AhizanHome sections={sections} initialCategories={categories} />;
+    return <AhizanHome sections={sections} initialCategories={categories} initialProducts={initialProducts} />;
 }
 
 export default async function Home(props: { searchParams?: Promise<{ presetId?: string }> }) {

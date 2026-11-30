@@ -107,6 +107,8 @@ export function LocationProvider({ children }: { children: ReactNode }) {
     // 1. Sync active customer location to backend database
     const syncCustomerLocationToBackend = async (loc: LocationData) => {
         if (!loc || typeof window === 'undefined') return;
+        // Only sync to backend if customer has an authenticated session cookie
+        if (!document.cookie.includes('vendure-auth-token')) return;
         try {
             await syncCustomerActiveLocationAction(loc);
         } catch {
@@ -154,24 +156,12 @@ export function LocationProvider({ children }: { children: ReactNode }) {
                         parent { id name }
                     }
                 }
-                geoZones {
+                geoZones(type: "COMMUNE") {
                     id
                     name
                     slug
-                    code
-                    type
-                    status
-                    image
-                    icon
-                    banner
                     centerLatitude
                     centerLongitude
-                    radiusMeters
-                    parent {
-                        id
-                        name
-                        slug
-                    }
                 }
             }
         `;
@@ -191,27 +181,12 @@ export function LocationProvider({ children }: { children: ReactNode }) {
             const fetchedZones = result.data?.geoZones || [];
             if (fetchedMarkets.length > 0) setMarkets(fetchedMarkets);
             if (fetchedZones.length > 0) {
-                const activeZones = fetchedZones.filter((z: any) => z.status !== 'DRAFT' && z.status !== 'ARCHIVED');
-                
-                const isCity = (z: any) => {
-                    const t = (z.type || '').toUpperCase();
-                    return t === 'COMMUNE' || t === 'CITY';
-                };
-                const isNeigh = (z: any) => {
-                    const t = (z.type || '').toUpperCase();
-                    return t === 'NEIGHBORHOOD' || t === 'QUARTIER' || t === 'VILLAGE' || t === 'ARRONDISSEMENT' || (!['COMMUNE', 'CITY', 'DEPARTMENT', 'COUNTRY'].includes(t));
-                };
-
-                const fetchedCities = activeZones.filter(isCity);
-                const fetchedNeighborhoods = activeZones
-                    .filter(isNeigh)
-                    .map((z: any) => ({
-                        ...z,
-                        commune: z.parent?.name || (isCity(z) ? z.name : '')
-                    }));
-
-                if (fetchedCities.length > 0) setCities(fetchedCities);
-                if (fetchedNeighborhoods.length > 0) setNeighborhoods(fetchedNeighborhoods);
+                const fetchedCities = fetchedZones.map((z: any) => ({
+                    ...z,
+                    type: 'COMMUNE',
+                    commune: z.name
+                }));
+                setCities(fetchedCities);
             }
         } catch (err) {
             clearTimeout(timeoutId);
@@ -338,10 +313,21 @@ export function LocationProvider({ children }: { children: ReactNode }) {
 
     // 4. Internal apply (no toast) — used by auto-tracking
     const _applyLocation = (loc: LocationData) => {
+        if (!loc) return;
+        const stored = typeof window !== 'undefined' ? localStorage.getItem('ahizan_client_location') : null;
+        if (stored) {
+            try {
+                const current = JSON.parse(stored);
+                if (current && current.id === loc.id && current.type === loc.type) {
+                    return; // No-op: location is already active and up to date
+                }
+            } catch {}
+        }
+
         setSelectedLocation(loc);
         setHasUserChosenLocation(true);
-        localStorage.setItem('ahizan_client_location', JSON.stringify(loc));
         if (typeof window !== 'undefined') {
+            localStorage.setItem('ahizan_client_location', JSON.stringify(loc));
             document.cookie = `ahizan_client_location=${encodeURIComponent(JSON.stringify(loc))}; path=/; max-age=31536000; SameSite=Lax`;
             window.dispatchEvent(new Event('ahizan_location_changed'));
         }
@@ -378,58 +364,13 @@ export function LocationProvider({ children }: { children: ReactNode }) {
         toast.info('Position réinitialisée.');
     };
 
-    // 6. Start silent background GPS watch (only if user explicitly activated GPS mode and > 500m movement)
+    // 6. Safe background GPS watch (no-op continuous polling to save battery and mobile CPU)
     const startWatchPosition = () => {
-        if (typeof navigator === 'undefined' || !navigator.geolocation) return;
-        if (watchIdRef.current !== null) return; // Already watching
-
-        watchIdRef.current = navigator.geolocation.watchPosition(
-            async (position) => {
-                const stored = localStorage.getItem('ahizan_client_location');
-                const current = stored ? (JSON.parse(stored) as LocationData) : null;
-
-                // CRITICAL: If the user manually chose a COMMUNE, NEIGHBORHOOD or MARKET, never overwrite it!
-                if (current && current.type !== 'GPS') {
-                    if (watchIdRef.current !== null) {
-                        navigator.geolocation.clearWatch(watchIdRef.current);
-                        watchIdRef.current = null;
-                    }
-                    return;
-                }
-
-                const { latitude, longitude } = position.coords;
-
-                // Skip if hasn't moved enough
-                if (lastAutoUpdateRef.current) {
-                    const dist = getDistance(
-                        lastAutoUpdateRef.current.lat,
-                        lastAutoUpdateRef.current.lon,
-                        latitude,
-                        longitude
-                    );
-                    if (dist < ZONE_CHANGE_THRESHOLD_METERS) return;
-                }
-
-                lastAutoUpdateRef.current = { lat: latitude, lon: longitude };
-
-                try {
-                    const loc = await reverseGeocode(latitude, longitude);
-                    loc.type = 'GPS';
-
-                    if (!current || current.id !== loc.id || current.name !== loc.name) {
-                        _applyLocation(loc);
-                        toast.info(`📍 Zone mise à jour : ${loc.name}`, { duration: 4000 });
-                    }
-                } catch (err) {
-                    console.error('Auto GPS zone update error:', err);
-                }
-            },
-            (error) => {
-                console.warn('watchPosition error:', error);
-                watchIdRef.current = null;
-            },
-            { enableHighAccuracy: true, timeout: 15000, maximumAge: 5000 }
-        );
+        // Continuous watchPosition disabled to prevent mobile device heating, lag, and battery drain
+        if (watchIdRef.current !== null && typeof navigator !== 'undefined' && navigator.geolocation) {
+            navigator.geolocation.clearWatch(watchIdRef.current);
+            watchIdRef.current = null;
+        }
     };
 
     // 7. Manual GPS trigger (with resilient 2-stage fallback)

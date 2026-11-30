@@ -41,8 +41,11 @@ const serwist = new Serwist({
         request.mode === "navigate" ||
         request.headers.get("rsc") === "1" ||
         request.headers.get("RSC") === "1" ||
+        request.headers.has("next-router-prefetch") ||
+        request.headers.has("next-router-state-tree") ||
         request.headers.get("x-next-action") !== null ||
         request.headers.get("next-action") !== null ||
+        url.searchParams.has("_rsc") ||
         url.searchParams.has("_next_rsc") ||
         url.pathname.startsWith("/_next/data/"),
       handler: new NetworkOnly(),
@@ -52,10 +55,12 @@ const serwist = new Serwist({
 });
 
 self.addEventListener("install", (event: ExtendableEvent) => {
+  self.skipWaiting();
   serwist.handleInstall(event);
 });
 
 self.addEventListener("activate", (event: ExtendableEvent) => {
+  event.waitUntil(self.clients.claim());
   serwist.handleActivate(event);
 });
 
@@ -66,8 +71,11 @@ self.addEventListener("fetch", (event: FetchEvent) => {
     event.request.mode === "navigate" ||
     event.request.headers.get("rsc") === "1" ||
     event.request.headers.get("RSC") === "1" ||
+    event.request.headers.has("next-router-prefetch") ||
+    event.request.headers.has("next-router-state-tree") ||
     event.request.headers.get("x-next-action") !== null ||
     event.request.headers.get("next-action") !== null ||
+    url.searchParams.has("_rsc") ||
     url.searchParams.has("_next_rsc") ||
     url.pathname.startsWith("/_next/data/") ||
     url.pathname.includes("/shop-api") || 

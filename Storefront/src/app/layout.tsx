@@ -61,6 +61,11 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                 <script
                     dangerouslySetInnerHTML={{
                         __html: `
+                            if ('serviceWorker' in navigator) {
+                                navigator.serviceWorker.getRegistrations().then(function(regs) {
+                                    for (var r of regs) { r.update(); }
+                                }).catch(function(){});
+                            }
                             window.addEventListener('beforeinstallprompt', (e) => {
                                 e.preventDefault();
                                 window.deferredPrompt = e;

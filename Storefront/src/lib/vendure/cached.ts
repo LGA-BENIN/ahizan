@@ -55,3 +55,43 @@ export async function getTopCollections(): Promise<NonNullable<ResultOf<typeof G
         return result.data.cmsCollectionsTree || [];
     });
 }
+
+/**
+ * Get featured products with caching enabled (TTL 2 minutes).
+ * Used for instant SSR hydration on the homepage without client waterfalls.
+ */
+export async function getFeaturedProductsCached(take = 12): Promise<any[]> {
+    return withMemoryCache(`featured_products_${take}`, 2 * 60 * 1000, async () => {
+        const queryStr = `
+            query GetTopProducts($take: Int!) {
+                search(input: { take: $take, groupByProduct: true }) {
+                    items {
+                        productId
+                        productName
+                        slug
+                        productAsset { id preview }
+                        priceWithTax {
+                            __typename
+                            ... on SinglePrice { value }
+                            ... on PriceRange { min max }
+                        }
+                        inStock
+                    }
+                }
+            }
+        `;
+        try {
+            const { rawQuery } = await import('./raw-api');
+            const data = await rawQuery(queryStr, { variables: { take } });
+            const items = (data?.search?.items || []).map((item: any) => ({
+                ...item,
+                featuredAsset: item.productAsset || item.featuredAsset,
+                productPreview: item.productAsset?.preview || item.productAsset,
+            }));
+            return items;
+        } catch (e) {
+            console.error('Failed to fetch cached featured products:', e);
+            return [];
+        }
+    });
+}

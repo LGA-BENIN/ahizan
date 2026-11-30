@@ -1,6 +1,7 @@
 'use server';
 
 import { rawQuery } from '@/lib/vendure/raw-api';
+import { getAuthToken } from "@/lib/auth";
 
 const TOGGLE_LIKE_PRODUCT = `
     mutation ToggleLikeProduct($id: ID!) {
@@ -83,6 +84,8 @@ export async function toggleVendorLikeAction(vendorId: string) {
  */
 export async function checkProductLikeStatus(productId: string): Promise<boolean> {
     try {
+        const token = await getAuthToken();
+        if (!token) return false;
         const data = await rawQuery(IS_PRODUCT_LIKED, {
             useAuthToken: true,
             variables: { id: productId },
@@ -98,6 +101,8 @@ export async function checkProductLikeStatus(productId: string): Promise<boolean
  */
 export async function checkVendorLikeStatus(vendorId: string): Promise<boolean> {
     try {
+        const token = await getAuthToken();
+        if (!token) return false;
         const data = await rawQuery(IS_VENDOR_LIKED, {
             useAuthToken: true,
             variables: { id: vendorId },

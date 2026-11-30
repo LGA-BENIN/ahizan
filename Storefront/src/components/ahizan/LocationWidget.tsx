@@ -54,6 +54,48 @@ export function LocationWidget({ variant = 'desktop' }: { variant?: 'desktop' | 
 
     const [isOpen, setIsOpen] = useState(false);
     const [searchTerm, setSearchTerm] = useState('');
+    const [dynamicResults, setDynamicResults] = useState<any[]>([]);
+    const [searching, setSearching] = useState(false);
+
+    useEffect(() => {
+        const query = searchTerm.trim();
+        if (query.length < 2) {
+            setDynamicResults([]);
+            return;
+        }
+        const timer = setTimeout(async () => {
+            try {
+                setSearching(true);
+                const res = await fetch(getShopApiUrl(), {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        query: `
+                            query SearchAddr($q: String!) {
+                                searchAddress(query: $q) {
+                                    displayName
+                                    formattedAddress
+                                    latitude
+                                    longitude
+                                    commune
+                                    neighborhood
+                                    geoZoneId
+                                }
+                            }
+                        `,
+                        variables: { q: query }
+                    })
+                });
+                const data = await res.json();
+                setDynamicResults((data?.data?.searchAddress || []).slice(0, 15));
+            } catch (e) {
+                // Ignore silent search errors
+            } finally {
+                setSearching(false);
+            }
+        }, 250);
+        return () => clearTimeout(timer);
+    }, [searchTerm]);
 
     const handleTriggerClick = () => {
         setIsOpen(true);
@@ -61,13 +103,13 @@ export function LocationWidget({ variant = 'desktop' }: { variant?: 'desktop' | 
 
     const filteredCities = (cities || []).filter(c =>
         c.name.toLowerCase().includes(searchTerm.toLowerCase())
-    );
+    ).slice(0, 15);
     const filteredMarkets = (markets || []).filter(m =>
         m.name.toLowerCase().includes(searchTerm.toLowerCase())
-    );
+    ).slice(0, 15);
     const filteredNeighborhoods = (neighborhoods || []).filter(n =>
         n.name.toLowerCase().includes(searchTerm.toLowerCase())
-    );
+    ).slice(0, 15);
 
     const isMobile = variant === 'mobile';
 
@@ -188,6 +230,45 @@ export function LocationWidget({ variant = 'desktop' }: { variant?: 'desktop' | 
                             </div>
                         ) : (
                             <>
+                                {searching && (
+                                    <div className="flex items-center justify-center py-4 gap-2">
+                                        <Loader2 className="w-4 h-4 animate-spin text-primary" />
+                                        <span className="text-xs text-slate-400 font-semibold">Recherche en cours...</span>
+                                    </div>
+                                )}
+
+                                {/* Dynamic Address / Neighborhood Results */}
+                                {dynamicResults.length > 0 && (
+                                    <div>
+                                        <h4 className="text-[10px] uppercase font-black tracking-widest text-emerald-600 px-2.5 mb-1.5 flex items-center gap-1">
+                                            <span>📍</span> Résultats trouvés ({dynamicResults.length})
+                                        </h4>
+                                        {dynamicResults.map((addr, idx) => (
+                                            <button
+                                                key={`addr_${idx}`}
+                                                onClick={() => {
+                                                    selectLocation({
+                                                        id: addr.geoZoneId || `addr_${idx}`,
+                                                        name: addr.displayName || addr.neighborhood || addr.commune,
+                                                        latitude: Number(addr.latitude || 6.3654),
+                                                        longitude: Number(addr.longitude || 2.4183),
+                                                        type: 'NEIGHBORHOOD',
+                                                        commune: addr.commune || 'Bénin',
+                                                        neighborhood: addr.neighborhood || addr.displayName,
+                                                        geoZoneId: addr.geoZoneId ? String(addr.geoZoneId) : undefined
+                                                    });
+                                                    setIsOpen(false);
+                                                }}
+                                                className="w-full flex items-center justify-between p-3 rounded-xl hover:bg-emerald-50/50 dark:hover:bg-emerald-950/20 text-left text-sm transition-colors text-slate-700 dark:text-slate-300 font-bold cursor-pointer"
+                                            >
+                                                <span className="flex items-center gap-2">
+                                                    <MapPin className="w-4 h-4 text-emerald-600 font-black" />
+                                                    <span>{addr.displayName || addr.formattedAddress}</span>
+                                                </span>
+                                            </button>
+                                        ))}
+                                    </div>
+                                )}
                                 {/* Villes / Communes Category */}
                                 {filteredCities.length > 0 && (
                                     <div>

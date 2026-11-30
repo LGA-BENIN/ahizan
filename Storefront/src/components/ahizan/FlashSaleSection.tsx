@@ -23,9 +23,17 @@ interface FlashSaleSectionProps {
 const isGif = (url: string) => url?.toLowerCase().endsWith('.gif');
 
 export function FlashSaleSection({ config: rawConfig }: FlashSaleSectionProps) {
-    const activeFlash = (rawConfig?.flashVersions && Array.isArray(rawConfig.flashVersions))
-        ? { ...rawConfig, ...(rawConfig.flashVersions.find((v: any) => v.isActive) || rawConfig.flashVersions[0]) }
-        : rawConfig;
+    // IMPORTANT: memoize so the object identity stays stable between renders.
+    // A fresh object each render re-triggered the countdown effect -> setTimeLeft -> render -> infinite loop
+    // that starved React transitions (client navigation from the homepage never committed).
+    const rawConfigKey = JSON.stringify(rawConfig ?? null);
+    const activeFlash = useMemo(() => {
+        const cfg = rawConfigKey ? JSON.parse(rawConfigKey) : rawConfig;
+        return (cfg?.flashVersions && Array.isArray(cfg.flashVersions))
+            ? { ...cfg, ...(cfg.flashVersions.find((v: any) => v.isActive) || cfg.flashVersions[0]) }
+            : cfg;
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [rawConfigKey]);
 
     const hasExplicitCountdown = !activeFlash?.isUnlimited && 
         activeFlash?.showCountdown !== false && 
@@ -128,13 +136,13 @@ export function FlashSaleSection({ config: rawConfig }: FlashSaleSectionProps) {
             const isSimple = activeFlash?.isSimpleMode;
 
             if (!isActive && !isSimple && end.getTime() <= now.getTime()) {
-                setTimeLeft({ h: '00', m: '00', s: '00' });
+                setTimeLeft(prev => (prev.h === '00' && prev.m === '00' && prev.s === '00') ? prev : { h: '00', m: '00', s: '00' });
                 return;
             }
 
             const diff = end.getTime() - now.getTime();
             if (diff <= 0) {
-                setTimeLeft({ h: '00', m: '00', s: '00' });
+                setTimeLeft(prev => (prev.h === '00' && prev.m === '00' && prev.s === '00') ? prev : { h: '00', m: '00', s: '00' });
                 return;
             }
         
@@ -142,11 +150,10 @@ export function FlashSaleSection({ config: rawConfig }: FlashSaleSectionProps) {
             const m = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
             const s = Math.floor((diff % (1000 * 60)) / 1000);
             
-            setTimeLeft({
-                h: h < 10 ? `0${h}` : `${h}`,
-                m: m < 10 ? `0${m}` : `${m}`,
-                s: s < 10 ? `0${s}` : `${s}`
-            });
+            const nh = h < 10 ? `0${h}` : `${h}`;
+            const nm = m < 10 ? `0${m}` : `${m}`;
+            const ns = s < 10 ? `0${s}` : `${s}`;
+            setTimeLeft(prev => (prev.h === nh && prev.m === nm && prev.s === ns) ? prev : { h: nh, m: nm, s: ns });
         };
 
         updateTimer();

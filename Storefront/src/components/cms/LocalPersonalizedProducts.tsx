@@ -57,9 +57,12 @@ interface LocalPersonalizedProductsProps {
     };
 }
 
-export function LocalPersonalizedProducts({ config }: LocalPersonalizedProductsProps = {}) {
+export function LocalPersonalizedProducts({ 
+    config,
+    initialProducts
+}: LocalPersonalizedProductsProps & { initialProducts?: any[] } = {}) {
     const { selectedLocation } = useLocation();
-    const [products, setProducts] = useState<any[]>([]);
+    const [products, setProducts] = useState<any[]>(initialProducts || []);
     const [locationName, setLocationName] = useState<string>('');
     const [loading, setLoading] = useState(false);
     const [isCmsPreview, setIsCmsPreview] = useState(false);
@@ -241,7 +244,7 @@ export function LocalPersonalizedProducts({ config }: LocalPersonalizedProductsP
 
             // Fetch search candidate products & nearby vendor products in parallel
             const [searchRes, vendorsRes] = await Promise.all([
-                fetchWithClientCache(shopApiUrl, searchCandidateQuery, { take: 100 }).catch(() => null),
+                fetchWithClientCache(shopApiUrl, searchCandidateQuery, { take: Math.min(Math.max(limit * 2, 16), 32) }).catch(() => null),
                 fetchWithClientCache(shopApiUrl, nearbyVendorsQuery, {
                     marketId: variables.marketId,
                     locationId: variables.locationId,
@@ -568,6 +571,9 @@ export function LocalPersonalizedProducts({ config }: LocalPersonalizedProductsP
     };
 
     useEffect(() => {
+        if (initialProducts && initialProducts.length > 0 && !selectedLocation?.marketId && !selectedLocation?.geoZoneId && !isOverride) {
+            return;
+        }
         fetchLocalProducts();
 
         if (typeof window !== 'undefined') {

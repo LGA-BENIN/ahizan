@@ -29,6 +29,25 @@ const nextConfig: NextConfig & { allowedDevOrigins?: string[] } = {
     turbopack: {
         root: __dirname,
     },
+    async redirects() {
+        return [
+            {
+                source: '/produits',
+                destination: '/search',
+                permanent: false,
+            },
+            {
+                source: '/produit',
+                destination: '/search',
+                permanent: false,
+            },
+            {
+                source: '/marche',
+                destination: '/marches',
+                permanent: false,
+            },
+        ];
+    },
     typescript: {
         ignoreBuildErrors: true,
     },

@@ -201,6 +201,7 @@ export function DenseProductCard({
         <>
             <Link
                 href={productDetailHref}
+                prefetch={false}
                 className="group bg-card rounded-lg border border-border/30 overflow-hidden hover:shadow-md transition-all duration-200"
             >
                 {/* Image */}
@@ -211,6 +212,7 @@ export function DenseProductCard({
                             alt={displayName}
                             className="w-full h-full object-contain p-2 group-hover:scale-105 transition-transform duration-300"
                             loading="lazy"
+                            decoding="async"
                         />
                     ) : (
                         <div className="w-full h-full flex flex-col items-center justify-center bg-slate-50 dark:bg-slate-850 text-slate-400 p-2">

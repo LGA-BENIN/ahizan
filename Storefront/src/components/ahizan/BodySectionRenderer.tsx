@@ -39,6 +39,7 @@ interface Props {
     siteCategories: any[];
     globalPromoConfig: any;
     allSections?: CmsSection[];
+    initialProducts?: any[];
 }
 
 const isGif = (url: string) => url?.toLowerCase().endsWith('.gif');
@@ -278,7 +279,7 @@ class SectionErrorBoundary extends React.Component<{ sectionType?: string; child
  * Each case renders ONLY if the section has meaningful data.
  * Returns null when there's nothing to show, preventing empty cards.
  */
-export function BodySectionRenderer({ section, siteCategories, globalPromoConfig, allSections = [] }: Props) {
+export function BodySectionRenderer({ section, siteCategories, globalPromoConfig, allSections = [], initialProducts }: Props) {
     const locationContext = useLocation();
     const selectedLocation = locationContext?.selectedLocation;
 
@@ -314,7 +315,7 @@ export function BodySectionRenderer({ section, siteCategories, globalPromoConfig
         case 'PRODUCT_COLLECTION': {
             return (
                 <div className="w-full mt-2 md:mt-3">
-                    <UniversalProductCollection {...config} />
+                    <UniversalProductCollection {...config} initialProducts={initialProducts} />
                 </div>
             );
         }
@@ -372,6 +373,7 @@ export function BodySectionRenderer({ section, siteCategories, globalPromoConfig
                         columns={config.columns || 4}
                         cardStyle={config.cardStyle || 'standard'}
                         tabs={config.tabs}
+                        initialProducts={initialProducts}
                     />
                 </div>
             );
@@ -442,7 +444,7 @@ export function BodySectionRenderer({ section, siteCategories, globalPromoConfig
         }
 
         case 'LOCAL_PRODUCTS': {
-            return <LocalPersonalizedProducts config={config} />;
+            return <LocalPersonalizedProducts config={config} initialProducts={initialProducts} />;
         }
 
         case 'LOCAL_VENDORS':

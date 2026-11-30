@@ -206,8 +206,8 @@ export function LocalMarketsProximitySection({ config = {} }: LocalMarketsProxim
 
         const currentLayout = config.layout || 'grid';
         const requestedTake = Number(config.take || 12);
-        // In carousel layout, show all available markets so the user can scroll through the entire list from closest to farthest
-        const finalTake = currentLayout === 'carousel' ? Math.max(requestedTake, items.length) : requestedTake;
+        // Limit initial display to 12 top/closest markets to conserve mobile data and prevent memory exhaustion
+        const finalTake = Math.min(requestedTake > 0 ? requestedTake : 12, 12);
         return items.slice(0, finalTake);
     }, [rawMarkets, selectedLocation, config.selectionMode, config.selectedMarketIds, config.marketOverrides, config.take, config.layout]);
 
@@ -333,15 +333,12 @@ export function LocalMarketsProximitySection({ config = {} }: LocalMarketsProxim
                     {config.showAllLink !== false && (
                         <div className="flex items-center gap-2 shrink-0">
                             {/* Desktop: Full button with text */}
-                            <Link href="/local-discovery?tab=markets" className="hidden sm:inline-flex">
-                                <Button
-                                    variant="outline"
-                                    size="sm"
-                                    className="font-bold rounded-full border-slate-300 bg-white hover:bg-slate-50 shadow-xs text-xs px-4 cursor-pointer text-slate-900"
-                                >
-                                    {config.viewAllText || 'Tous les marchés'}
-                                    <ArrowRight className="w-3.5 h-3.5 ml-1.5" />
-                                </Button>
+                            <Link 
+                                href="/local-discovery?tab=markets" 
+                                className="hidden sm:inline-flex items-center font-bold rounded-full border border-slate-300 bg-white hover:bg-slate-50 shadow-xs text-xs px-4 py-1.5 cursor-pointer text-slate-900 transition-colors"
+                            >
+                                <span>{config.viewAllText || 'Tous les marchés'}</span>
+                                <ArrowRight className="w-3.5 h-3.5 ml-1.5" />
                             </Link>
 
                             {/* Mobile: Sleek compact circular button with ArrowUpRight */}
@@ -579,10 +576,10 @@ function MarketCard({ market, config, cardStyle = 'navy-modern' }: { market: any
                     </div>
 
                     <Link href={marketLink} className="mt-2 block w-full no-underline">
-                        <button className="w-full py-1.5 sm:py-2 px-3 rounded-xl bg-slate-900 hover:bg-primary text-white font-bold text-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer shadow-xs">
+                        <div className="w-full py-1.5 sm:py-2 px-3 rounded-xl bg-slate-900 hover:bg-primary text-white font-bold text-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer shadow-xs">
                             <span>Visiter</span>
                             <ArrowRight className="w-3.5 h-3.5" />
-                        </button>
+                        </div>
                     </Link>
                 </div>
             </div>
@@ -648,10 +645,10 @@ function MarketCard({ market, config, cardStyle = 'navy-modern' }: { market: any
                     </div>
 
                     <Link href={marketLink} className="w-full no-underline mt-auto">
-                        <button className="w-full py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-primary hover:text-white text-slate-900 dark:bg-slate-800 dark:text-slate-100 font-bold text-xs transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-xs">
+                        <div className="w-full py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-primary hover:text-white text-slate-900 dark:bg-slate-800 dark:text-slate-100 font-bold text-xs transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-xs">
                             <span>Découvrir ce marché</span>
                             <ArrowRight className="w-3.5 h-3.5" />
-                        </button>
+                        </div>
                     </Link>
                 </div>
             </div>
@@ -714,10 +711,10 @@ function MarketCard({ market, config, cardStyle = 'navy-modern' }: { market: any
                     </div>
 
                     <Link href={marketLink} className="w-full mt-0.5 no-underline">
-                        <button className="w-full py-1.5 sm:py-2 px-3 rounded-full bg-[#0B1E3B] hover:bg-[#162a4d] text-white font-black text-[11px] sm:text-xs shadow-md hover:shadow-lg transition-all flex items-center justify-center gap-1 cursor-pointer">
+                        <div className="w-full py-1.5 sm:py-2 px-3 rounded-full bg-[#0B1E3B] hover:bg-[#162a4d] text-white font-black text-[11px] sm:text-xs shadow-md hover:shadow-lg transition-all flex items-center justify-center gap-1 cursor-pointer">
                             <span>Visiter ce marché</span>
                             <ArrowRight className="w-3 h-3" />
-                        </button>
+                        </div>
                     </Link>
                 </div>
             </div>

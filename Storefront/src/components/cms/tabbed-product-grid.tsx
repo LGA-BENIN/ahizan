@@ -47,6 +47,7 @@ interface TabbedProductGridProps {
     marketId?: string;
     locationId?: string;
     autoplaySpeed?: number | string;
+    initialProducts?: any[];
 }
 
 function formatCFA(price: number): string {
@@ -60,9 +61,15 @@ function formatCFA(price: number): string {
 
 export function TabbedProductGrid(props: TabbedProductGridProps) {
     const { selectedLocation } = useLocation();
-    const [activeTab, setActiveTab] = useState(props.tabs?.[props.defaultTabIndex || 0]?.id || '');
-    const [productsMap, setProductsMap] = useState<Record<string, any[]>>({});
-    const [loadingMap, setLoadingMap] = useState<Record<string, boolean>>({});
+    const defaultTabId = props.tabs?.[props.defaultTabIndex || 0]?.id || '';
+    const [activeTab, setActiveTab] = useState(defaultTabId);
+    const hasInitial = Boolean(props.initialProducts && props.initialProducts.length > 0 && defaultTabId);
+    const [productsMap, setProductsMap] = useState<Record<string, any[]>>(
+        hasInitial ? { [defaultTabId]: props.initialProducts! } : {}
+    );
+    const [loadingMap, setLoadingMap] = useState<Record<string, boolean>>(
+        hasInitial ? { [defaultTabId]: false } : {}
+    );
     const themeSettings = useThemeSettings();
     const defaultImage = themeSettings?.defaultProductImage;
     const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -129,7 +136,7 @@ export function TabbedProductGrid(props: TabbedProductGridProps) {
         `;
 
         const shopApiUrl = getShopApiUrl();
-        const candidateTake = Math.max(take * 8, 100);
+        const candidateTake = Math.min(Math.max(take * 2, 16), 32);
 
         const fetchForCollection = async (collectionId?: string) => {
             const input: any = {
@@ -416,13 +423,17 @@ export function TabbedProductGrid(props: TabbedProductGridProps) {
         }
     }, [selectedLocation]);
 
-    // Fetch all tabs on mount, and refetch when tabs or selectedLocation changes
+    // Fetch active tab lazily when needed, and refetch when tabs or selectedLocation changes
     useEffect(() => {
         if (!props.tabs || props.tabs.length === 0) return;
-        props.tabs.forEach(tab => {
-            fetchProducts(tab);
-        });
-    }, [JSON.stringify(props.tabs), selectedLocation?.id, selectedLocation?.latitude, selectedLocation?.longitude, selectedLocation?.name]);
+        const currentTab = props.tabs.find(t => t.id === activeTab) || props.tabs[0];
+        if (currentTab) {
+            // Only fetch if products are not already populated from server initialProducts
+            if (!productsMap[currentTab.id] || productsMap[currentTab.id].length === 0) {
+                fetchProducts(currentTab);
+            }
+        }
+    }, [activeTab, JSON.stringify(props.tabs), selectedLocation?.id, selectedLocation?.latitude, selectedLocation?.longitude, selectedLocation?.name]);
 
     if (!props.tabs || props.tabs.length === 0) return null;
 

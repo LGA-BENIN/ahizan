@@ -11,10 +11,12 @@ import { fetchWithClientCache } from "@/lib/vendure/client-cache";
 
 export function AhizanHome({ 
     sections, 
-    initialCategories 
+    initialCategories,
+    initialProducts
 }: { 
     sections: CmsSection[]; 
     initialCategories?: any[]; 
+    initialProducts?: any[];
 }) {
     const [siteCategories, setSiteCategories] = useState<any[]>(initialCategories || []);
 
@@ -117,6 +119,7 @@ export function AhizanHome({
                             siteCategories={siteCategories}
                             globalPromoConfig={globalPromoConfig}
                             allSections={orderedSections}
+                            initialProducts={initialProducts}
                         />
                     </SectionCodeWrapper>
                 );

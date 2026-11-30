@@ -86,7 +86,11 @@ export function MasterProductCard({ item, config }: MasterProductCardProps) {
     const geoTag = marketName || locationName;
 
     // Pricing & Promotion calculation
-    const rawPrice = item.price ?? winningOffer?.price ?? (typeof firstVariant?.priceWithTax === 'object' ? firstVariant.priceWithTax?.value : firstVariant?.priceWithTax) ?? 0;
+    const rawPrice = item.price 
+        ?? winningOffer?.price 
+        ?? (item.priceWithTax?.__typename === 'SinglePrice' ? item.priceWithTax.value : (item.priceWithTax?.min ?? (typeof item.priceWithTax === 'number' ? item.priceWithTax : undefined)))
+        ?? (typeof firstVariant?.priceWithTax === 'object' ? (firstVariant.priceWithTax?.value ?? firstVariant.priceWithTax?.min) : firstVariant?.priceWithTax) 
+        ?? 0;
     const isPromoActive = Boolean(item.onPromotion || winningOffer?.onPromotion);
     const promoPrice = item.promotionalPrice ?? winningOffer?.promotionalPrice;
     const activePrice = isPromoActive && promoPrice ? promoPrice : rawPrice;
@@ -136,10 +140,13 @@ export function MasterProductCard({ item, config }: MasterProductCardProps) {
     const queryString = queryParams.toString();
     const productDetailHref = `/product/${productSlug}${queryString ? `?${queryString}` : ''}`;
 
-    // Likes status
+    // Likes status - only fetch if user has active session to avoid server action waterfall for guests
     useEffect(() => {
         let isMounted = true;
         if (!productId) return;
+        if (typeof document !== 'undefined' && !document.cookie.includes('vendure-auth-token')) {
+            return;
+        }
         checkProductLikeStatus(productId).then(status => {
             if (isMounted) setIsLiked(status);
         });
@@ -253,7 +260,7 @@ export function MasterProductCard({ item, config }: MasterProductCardProps) {
                         }
                     }}
                 >
-                    <Link href={productDetailHref} className="block w-full h-full">
+                    <Link href={productDetailHref} prefetch={false} className="block w-full h-full">
                         {displayImageUrl ? (
                             <Image
                                 src={displayImageUrl}
@@ -359,7 +366,7 @@ export function MasterProductCard({ item, config }: MasterProductCardProps) {
                     )}
 
                     {/* Title with Declination */}
-                    <Link href={productDetailHref} className="block flex-1 min-w-0 mt-0.5">
+                    <Link href={productDetailHref} prefetch={false} className="block flex-1 min-w-0 mt-0.5">
                         <h3 
                             className={`font-bold ${isFlash ? 'text-[10.5px] sm:text-[11.5px] line-clamp-2 leading-tight' : 'text-xs sm:text-[13px] line-clamp-2 leading-snug'} text-foreground hover:text-primary transition-colors break-words`}
                             title={displayTitle}

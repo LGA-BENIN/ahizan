@@ -46,40 +46,40 @@ export function FlashDealsClient({ initialProducts, cmsPage }: FlashDealsClientP
     const flashSection = activeSections.find((s: any) => s.type === 'FLASH_DEALS');
     const flashConfig = flashSection?.data?.flashVersions?.[0] || flashSection?.data;
 
-    const hasConfiguredCountdown = Boolean(
-        (heroConfig.showCountdown && !heroConfig.isUnlimited && heroConfig.countdownEnd) ||
-        (flashConfig?.showCountdown && !flashConfig?.isUnlimited && (flashConfig?.endTime || flashConfig?.countdownEnd))
-    );
     const configuredEndTime = heroConfig.countdownEnd || flashConfig?.endTime || flashConfig?.countdownEnd;
 
     const [timeLeft, setTimeLeft] = useState<{ h: string; m: string; s: string }>({ h: '00', m: '00', s: '00' });
 
     useEffect(() => {
-        if (!hasConfiguredCountdown || !configuredEndTime) return;
-
         const calculateTime = () => {
             const now = new Date();
-            const end = new Date(configuredEndTime);
+            let end: Date;
+            if (configuredEndTime) {
+                end = new Date(configuredEndTime);
+            } else {
+                // Default daily rolling session countdown until midnight
+                end = new Date();
+                end.setHours(23, 59, 59, 999);
+            }
             const diff = end.getTime() - now.getTime();
 
             if (diff > 0) {
                 const totalHours = Math.floor(diff / (1000 * 60 * 60));
                 const minutes = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
                 const seconds = Math.floor((diff % (1000 * 60)) / 1000);
-                setTimeLeft({
-                    h: String(totalHours).padStart(2, '0'),
-                    m: String(minutes).padStart(2, '0'),
-                    s: String(seconds).padStart(2, '0')
-                });
+                const nh = String(totalHours).padStart(2, '0');
+                const nm = String(minutes).padStart(2, '0');
+                const ns = String(seconds).padStart(2, '0');
+                setTimeLeft(prev => (prev.h === nh && prev.m === nm && prev.s === ns) ? prev : { h: nh, m: nm, s: ns });
             } else {
-                setTimeLeft({ h: '00', m: '00', s: '00' });
+                setTimeLeft(prev => (prev.h === '00' && prev.m === '00' && prev.s === '00') ? prev : { h: '00', m: '00', s: '00' });
             }
         };
 
         calculateTime();
         const interval = setInterval(calculateTime, 1000);
         return () => clearInterval(interval);
-    }, [hasConfiguredCountdown, configuredEndTime]);
+    }, [configuredEndTime]);
 
     // 3. Filter & sort flash sale products
     const filteredFlashProducts = useMemo(() => {
@@ -214,89 +214,66 @@ export function FlashDealsClient({ initialProducts, cmsPage }: FlashDealsClientP
 
     // Render Subcomponents
     const renderHeroBanner = (config?: any) => {
-        const title = config?.title || 'Les Meilleures Remises Du Moment';
-        const subtitle = config?.subtitle || 'Découvrez toutes les offres promotionnelles à durée et stock limités proposées par nos boutiques et marchands vérifiés au Bénin.';
-        const badgeText = config?.badgeText || 'Ventes Flash Quotidiennes';
-        const showGuarantees = config?.showBeninGuarantees !== false;
+        const title = config?.title || 'VENTES FLASH DU JOUR';
+        const subtitle = config?.subtitle || 'Offres exclusives à prix cassés en direct des marchés et commerçants certifiés du Bénin. Stocks limités !';
+        const badgeText = config?.badgeText || '⚡ OFFRES LIMITÉES';
         const customBg = config?.bgColor ? { background: config.bgColor } : {};
         const customColor = config?.textColor ? { color: config.textColor } : {};
 
         return (
             <div 
                 style={customBg} 
-                className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-slate-950 via-slate-900 to-rose-950 text-white p-6 sm:p-10 md:p-12 shadow-2xl border border-rose-500/20"
+                className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-slate-950 via-red-950/90 to-slate-900 text-white p-6 sm:p-8 md:p-10 shadow-2xl border border-red-500/30"
             >
-                <div className="absolute top-0 right-0 w-96 h-96 bg-rose-500/10 rounded-full blur-3xl pointer-events-none" />
+                <div className="absolute top-0 right-0 w-96 h-96 bg-red-600/15 rounded-full blur-3xl pointer-events-none" />
                 <div className="absolute bottom-0 left-0 w-80 h-80 bg-amber-500/10 rounded-full blur-2xl pointer-events-none" />
 
-                <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-8">
-                    <div className="space-y-4 max-w-2xl">
+                <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6 sm:gap-8">
+                    <div className="space-y-3 sm:space-y-4 max-w-2xl">
                         <div 
                             style={config?.badgeBgColor ? { backgroundColor: config.badgeBgColor } : {}}
-                            className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-rose-600/30 border border-rose-500/50 text-rose-300 text-xs font-black uppercase tracking-wider"
+                            className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-red-600/30 border border-red-500/50 text-red-300 text-xs font-black uppercase tracking-wider"
                         >
-                            <Flame className="w-4 h-4 text-rose-400 fill-rose-400 animate-pulse" />
+                            <Flame className="w-4 h-4 text-red-400 fill-red-400 animate-pulse" />
                             <span>{badgeText}</span>
                         </div>
-                        <h1 style={customColor} className="text-3xl sm:text-4xl md:text-5xl font-black uppercase tracking-tight leading-tight">
+                        <h1 style={customColor} className="text-3xl sm:text-4xl md:text-5xl font-black uppercase tracking-tight leading-none text-white">
                             {title}
                         </h1>
-                        <p className="text-slate-300 text-sm sm:text-base font-medium">
+                        <p className="text-slate-300 text-xs sm:text-sm md:text-base font-medium leading-relaxed">
                             {subtitle}
                         </p>
                     </div>
 
-                    {/* Countdown Clock or Benin Marketplace Guarantee Badge */}
-                    {hasConfiguredCountdown ? (
-                        <div className="bg-slate-900/80 backdrop-blur-md p-5 rounded-2xl border border-white/10 shadow-xl flex flex-col items-center justify-center shrink-0">
-                            <div className="flex items-center gap-2 text-xs font-black text-rose-400 uppercase tracking-widest mb-3">
-                                <Clock className="w-4 h-4" />
-                                <span>Offres Valables Encore :</span>
+                    {/* Countdown Clock */}
+                    <div className="bg-slate-900/90 backdrop-blur-md p-4 sm:p-5 rounded-2xl border border-red-500/30 shadow-xl flex flex-col items-center justify-center shrink-0 min-w-[280px]">
+                        <div className="flex items-center gap-2 text-xs font-black text-red-400 uppercase tracking-widest mb-3">
+                            <Clock className="w-4 h-4" />
+                            <span>Temps Restant :</span>
+                        </div>
+                        <div className="flex items-center gap-2 font-mono font-black text-2xl sm:text-3xl tracking-tight">
+                            <div className="flex flex-col items-center">
+                                <span className="bg-black/70 border border-red-500/40 px-3 py-2 rounded-xl min-w-[54px] text-center shadow-[0_0_12px_rgba(239,68,68,0.2)] text-white">
+                                    {timeLeft.h}
+                                </span>
+                                <span className="text-[9px] uppercase tracking-widest text-slate-400 mt-1 font-sans">Heures</span>
                             </div>
-                            <div className="flex items-center gap-2 font-black text-2xl sm:text-3xl tracking-tight">
-                                <div className="flex flex-col items-center">
-                                    <span className="bg-white/10 border border-white/20 px-3 py-2 rounded-xl min-w-[56px] text-center shadow-inner">
-                                        {timeLeft.h}
-                                    </span>
-                                    <span className="text-[9px] uppercase tracking-widest text-slate-400 mt-1">Heures</span>
-                                </div>
-                                <span className="text-rose-500 mb-4 font-bold">:</span>
-                                <div className="flex flex-col items-center">
-                                    <span className="bg-white/10 border border-white/20 px-3 py-2 rounded-xl min-w-[56px] text-center shadow-inner">
-                                        {timeLeft.m}
-                                    </span>
-                                    <span className="text-[9px] uppercase tracking-widest text-slate-400 mt-1">Minutes</span>
-                                </div>
-                                <span className="text-rose-500 mb-4 font-bold">:</span>
-                                <div className="flex flex-col items-center">
-                                    <span className="bg-white/10 border border-white/20 px-3 py-2 rounded-xl min-w-[56px] text-center shadow-inner">
-                                        {timeLeft.s}
-                                    </span>
-                                    <span className="text-[9px] uppercase tracking-widest text-slate-400 mt-1">Secondes</span>
-                                </div>
+                            <span className="text-red-500 mb-4 font-bold text-xl">:</span>
+                            <div className="flex flex-col items-center">
+                                <span className="bg-black/70 border border-red-500/40 px-3 py-2 rounded-xl min-w-[54px] text-center shadow-[0_0_12px_rgba(239,68,68,0.2)] text-white">
+                                    {timeLeft.m}
+                                </span>
+                                <span className="text-[9px] uppercase tracking-widest text-slate-400 mt-1 font-sans">Minutes</span>
+                            </div>
+                            <span className="text-red-500 mb-4 font-bold text-xl">:</span>
+                            <div className="flex flex-col items-center">
+                                <span className="bg-black/70 border border-red-500/40 px-3 py-2 rounded-xl min-w-[54px] text-center shadow-[0_0_12px_rgba(239,68,68,0.2)] text-white">
+                                    {timeLeft.s}
+                                </span>
+                                <span className="text-[9px] uppercase tracking-widest text-slate-400 mt-1 font-sans">Secondes</span>
                             </div>
                         </div>
-                    ) : showGuarantees ? (
-                        <div className="bg-slate-900/80 backdrop-blur-md p-5 rounded-2xl border border-white/10 shadow-xl flex flex-col gap-2 shrink-0 max-w-sm">
-                            <div className="flex items-center gap-2 text-xs font-black text-amber-400 uppercase tracking-wider">
-                                <span>🇧🇯 Marketplace Certifiée Bénin</span>
-                            </div>
-                            <ul className="text-xs text-slate-300 space-y-1 font-medium">
-                                <li className="flex items-center gap-1.5">
-                                    <span className="text-emerald-400 font-bold">✓</span>
-                                    <span>Prix négociés en direct avec les boutiques</span>
-                                </li>
-                                <li className="flex items-center gap-1.5">
-                                    <span className="text-emerald-400 font-bold">✓</span>
-                                    <span>Paiement Moov / MTN / Livraison</span>
-                                </li>
-                                <li className="flex items-center gap-1.5">
-                                    <span className="text-emerald-400 font-bold">✓</span>
-                                    <span>Retrait Dantokpa, Ganhi ou livraison express</span>
-                                </li>
-                            </ul>
-                        </div>
-                    ) : null}
+                    </div>
                 </div>
             </div>
         );
@@ -308,7 +285,7 @@ export function FlashDealsClient({ initialProducts, cmsPage }: FlashDealsClientP
         const showSort = config?.showSort !== false;
 
         return (
-            <div className="bg-card border border-border/80 rounded-2xl p-4 sm:p-6 shadow-sm space-y-4">
+            <div className="bg-card border border-border/80 rounded-2xl p-4 sm:p-5 shadow-sm space-y-3.5">
                 <div className="flex flex-col md:flex-row gap-3 items-center justify-between">
                     {/* Search bar */}
                     {showSearch && (
@@ -318,8 +295,8 @@ export function FlashDealsClient({ initialProducts, cmsPage }: FlashDealsClientP
                                 type="text"
                                 value={searchTerm}
                                 onChange={(e) => setSearchTerm(e.target.value)}
-                                placeholder="Rechercher une offre flash (t-shirt, chaussures, boutique...)"
-                                className="pl-10 h-11 rounded-xl bg-muted/30 font-medium text-sm border-border"
+                                placeholder="Rechercher une offre flash (téléphone, vêtement, boutique...)"
+                                className="pl-10 h-10 sm:h-11 rounded-xl bg-muted/40 font-medium text-xs sm:text-sm border-border focus:ring-red-500"
                             />
                             {searchTerm && (
                                 <button
@@ -339,9 +316,9 @@ export function FlashDealsClient({ initialProducts, cmsPage }: FlashDealsClientP
                             <select
                                 value={sortBy}
                                 onChange={(e: any) => setSortBy(e.target.value)}
-                                className="h-11 px-3 rounded-xl border border-border bg-background text-xs sm:text-sm font-bold text-foreground focus:outline-none focus:ring-2 focus:ring-primary w-full sm:w-auto"
+                                className="h-10 sm:h-11 px-3 rounded-xl border border-border bg-background text-xs sm:text-sm font-bold text-foreground focus:outline-none focus:ring-2 focus:ring-red-500 w-full sm:w-auto"
                             >
-                                <option value="recommended">📍 Recommandé (Proximité)</option>
+                                <option value="recommended">📍 Tri : Proximité (Bénin)</option>
                                 <option value="discount_desc">🔥 Plus grande remise (%)</option>
                                 <option value="price_asc">💰 Prix croissant</option>
                                 <option value="price_desc">💎 Prix décroissant</option>
@@ -353,11 +330,11 @@ export function FlashDealsClient({ initialProducts, cmsPage }: FlashDealsClientP
                 {/* Discount Filter Pills */}
                 {showDiscounts && (
                     <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-hide pt-2 border-t border-border/40">
-                        <span className="text-xs font-bold text-muted-foreground uppercase tracking-wider whitespace-nowrap shrink-0 flex items-center gap-1 mr-1">
-                            <Tag className="w-3.5 h-3.5" /> Remise :
+                        <span className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider whitespace-nowrap shrink-0 flex items-center gap-1 mr-1">
+                            <Tag className="w-3.5 h-3.5 text-red-500" /> Remises :
                         </span>
                         {[
-                            { label: 'Toutes les promos', value: 0 },
+                            { label: '🔥 Toutes les offres', value: 0 },
                             { label: '-20% et +', value: 20 },
                             { label: '-30% et +', value: 30 },
                             { label: '-50% et +', value: 50 },
@@ -368,8 +345,8 @@ export function FlashDealsClient({ initialProducts, cmsPage }: FlashDealsClientP
                                 onClick={() => setSelectedDiscount(pill.value)}
                                 className={`px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition-all ${
                                     selectedDiscount === pill.value
-                                        ? 'bg-primary text-primary-foreground shadow-sm scale-105'
-                                        : 'bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground'
+                                        ? 'bg-red-600 text-white shadow-sm scale-105'
+                                        : 'bg-muted/70 text-muted-foreground hover:bg-muted hover:text-foreground'
                                 }`}
                             >
                                 {pill.label}
@@ -431,8 +408,11 @@ export function FlashDealsClient({ initialProducts, cmsPage }: FlashDealsClientP
                             config={{
                                 cardTheme: 'default',
                                 imageRatio: 'square',
-                                showQuickAddButton: true,
-                                ...config
+                                showQuickAddButton: false,
+                                hideQuickAddButton: true,
+                                ...config,
+                                showQuickAddButton: false,
+                                hideQuickAddButton: true,
                             }}
                         />
                     ))}
@@ -471,7 +451,8 @@ export function FlashDealsClient({ initialProducts, cmsPage }: FlashDealsClientP
                             config={{
                                 cardTheme: 'default',
                                 imageRatio: 'square',
-                                showQuickAddButton: true,
+                                showQuickAddButton: false,
+                                hideQuickAddButton: true,
                             }}
                         />
                     ))}

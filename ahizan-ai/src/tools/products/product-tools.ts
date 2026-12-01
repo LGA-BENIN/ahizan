@@ -38,6 +38,13 @@ export function createProductTools(client: AhizanClient, getContext?: () => Requ
               sku
               price
               stockOnHand
+              featuredAsset { id preview }
+              options {
+                id
+                name
+                code
+                group { id name code }
+              }
               customFields {
                 onPromotion
                 promotionalPrice
@@ -48,6 +55,8 @@ export function createProductTools(client: AhizanClient, getContext?: () => Requ
             collections {
               id
               name
+              slug
+              parent { id name }
             }
           }
         }
@@ -104,9 +113,9 @@ export function createProductTools(client: AhizanClient, getContext?: () => Requ
   const listCollections = tool({
     description: 'Liste les collections et catégories de catalogue disponibles sur Ahizan Marketplace pour catégoriser un produit.',
     inputSchema: z.object({
-      take: z.number().optional().describe('Nombre maximum de collections à retourner (défaut 100)'),
+      take: z.number().optional().describe('Nombre maximum de collections à retourner (défaut 200)'),
     }),
-    execute: async ({ take = 100 }) => {
+    execute: async ({ take = 200 }) => {
       const context = getContext?.();
       const query = `
         query GetCollectionsList($take: Int) {
@@ -122,7 +131,43 @@ export function createProductTools(client: AhizanClient, getContext?: () => Requ
       `;
       try {
         const data = await client.query(query, { take }, context?.authToken);
-        return data?.collections?.items || [];
+        const items: any[] = data?.collections?.items || [];
+        return items.filter(
+          (c: any) =>
+            c.name !== '__root_collection__' &&
+            c.slug !== '__root_collection__' &&
+            String(c.id) !== '1'
+        );
+      } catch {
+        return [];
+      }
+    },
+  });
+
+  const getGlobalOptionGroups = tool({
+    description: 'Récupère les groupes d\'options officiels existants sur Ahizan (ex: Couleur, Taille, Stockage) et leurs valeurs.',
+    inputSchema: z.object({
+      collectionId: z.string().optional().describe('ID optionnel de la collection pour filtrer les groupes autorisés'),
+    }),
+    execute: async ({ collectionId }) => {
+      const context = getContext?.();
+      const query = `
+        query GetGlobalOptionGroups($collectionId: ID) {
+          getGlobalOptionGroups(collectionId: $collectionId) {
+            id
+            code
+            name
+            options {
+              id
+              code
+              name
+            }
+          }
+        }
+      `;
+      try {
+        const data = await client.query(query, collectionId ? { collectionId } : {}, context?.authToken);
+        return data?.getGlobalOptionGroups || [];
       } catch {
         return [];
       }
@@ -155,6 +200,7 @@ export function createProductTools(client: AhizanClient, getContext?: () => Requ
                   name
                   slug
                   description
+                  featuredAsset { id preview }
                   variants { id sku price }
                   collections { id name }
                 }
@@ -186,9 +232,10 @@ export function createProductTools(client: AhizanClient, getContext?: () => Requ
           id: candidate.id,
           name: candidate.name,
           slug: candidate.slug,
+          featuredAssetPreview: candidate.featuredAsset?.preview || null,
           similarityScore: Math.round(similarityScore * 100) / 100,
           variantsCount: candidate.variants?.length || 0,
-          collections: candidate.collections?.map((c: any) => c.name) || [],
+          collections: candidate.collections?.map((c: any) => c.name).filter((n: string) => n !== '__root_collection__') || [],
           reason: similarityScore > 0.5 ? 'Forte concordance textuelle et thématique' : 'Mots-clés partiellement partagés'
         };
       }).sort((a, b) => b.similarityScore - a.similarityScore);
@@ -248,6 +295,8 @@ export function createProductTools(client: AhizanClient, getContext?: () => Requ
   return {
     getProductDetails,
     searchOfficialCatalog,
+    listCollections,
+    getGlobalOptionGroups,
     findPotentialDuplicates,
     getPendingApprovals,
   };

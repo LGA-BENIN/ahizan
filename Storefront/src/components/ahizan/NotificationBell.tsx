@@ -140,16 +140,25 @@ export function NotificationBell({
 
         let es: EventSource | null = null;
         let reconnectTimeout: NodeJS.Timeout;
+        let retryCount = 0;
 
         function connect() {
             const sseUrl = `${sseBaseUrl}/notifications/stream/${userId}`;
             es = new EventSource(sseUrl);
             eventSourceRef.current = es;
 
+            es.onopen = () => {
+                retryCount = 0;
+            };
+
             es.onmessage = (event) => {
                 try {
                     const payload = JSON.parse(event.data);
                     
+                    if (payload.type === 'HEARTBEAT' || payload.type === 'CONNECTED' || payload.eventType === 'HEARTBEAT') {
+                        return;
+                    }
+
                     if (payload.actionUrl && payload.actionUrl.startsWith('/dashboard')) {
                         return;
                     }
@@ -184,8 +193,13 @@ export function NotificationBell({
             es.onerror = () => {
                 if (es) {
                     es.close();
+                    es = null;
                 }
-                reconnectTimeout = setTimeout(connect, 5000);
+                clearTimeout(reconnectTimeout);
+                // Exponential backoff to avoid hammering the backend during network drops
+                retryCount = Math.min(retryCount + 1, 5);
+                const delay = Math.min(5000 * Math.pow(1.5, retryCount), 30000);
+                reconnectTimeout = setTimeout(connect, delay);
             };
         }
 

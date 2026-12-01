@@ -34,22 +34,22 @@ const DEFAULT_QUAD_CARDS: QuadCategoryCardProps[] = [
         items: [
             {
                 name: "Téléphones Portables",
-                imageUrl: "/assets/categories/telephone-portables.jpg",
+                imageUrl: "/assets/categories/telephone-portables.webp",
                 targetUrl: "/collection/telephone-portables-c-1"
             },
             {
                 name: "Accessoires Téléphone",
-                imageUrl: "/assets/categories/accessoires-telephone.jpg",
+                imageUrl: "/assets/categories/accessoires-telephone.webp",
                 targetUrl: "/collection/accessoires-telephone-c-2"
             },
             {
                 name: "Écouteurs & Audio",
-                imageUrl: "/assets/categories/ecouteurs-audio.jpg",
+                imageUrl: "/assets/categories/ecouteurs-audio.webp",
                 targetUrl: "/search?category=audio"
             },
             {
                 name: "Chargeurs & Câbles",
-                imageUrl: "/assets/categories/chargeurs-cables.jpg",
+                imageUrl: "/assets/categories/chargeurs-cables.webp",
                 targetUrl: "/search?category=chargeurs"
             }
         ]
@@ -61,22 +61,22 @@ const DEFAULT_QUAD_CARDS: QuadCategoryCardProps[] = [
         items: [
             {
                 name: "Petit Électroménager",
-                imageUrl: "/assets/categories/petit-electromenager.jpg",
+                imageUrl: "/assets/categories/petit-electromenager.webp",
                 targetUrl: "/collection/petit-electromenager-b-1"
             },
             {
                 name: "Gros Électroménager",
-                imageUrl: "/assets/categories/gros-electromenager.jpg",
+                imageUrl: "/assets/categories/gros-electromenager.webp",
                 targetUrl: "/collection/gros-electromenager-b-2"
             },
             {
                 name: "Arts de la Table",
-                imageUrl: "/assets/categories/arts-de-la-table.jpg",
+                imageUrl: "/assets/categories/arts-de-la-table.webp",
                 targetUrl: "/collection/cuisine-et-arts-de-la-table-b-3"
             },
             {
                 name: "Maison & Ameublement",
-                imageUrl: "/assets/categories/maison-ameublement.jpg",
+                imageUrl: "/assets/categories/maison-ameublement.webp",
                 targetUrl: "/collection/maison-et-ameublement-b-4"
             }
         ]
@@ -88,22 +88,22 @@ const DEFAULT_QUAD_CARDS: QuadCategoryCardProps[] = [
         items: [
             {
                 name: "Boissons & Jus Locaux",
-                imageUrl: "/assets/categories/boissons-jus-locaux.jpg",
+                imageUrl: "/assets/categories/boissons-jus-locaux.webp",
                 targetUrl: "/collection/alimentation-a"
             },
             {
                 name: "Épices & Condiments",
-                imageUrl: "/assets/categories/epices-condiments.jpg",
+                imageUrl: "/assets/categories/epices-condiments.webp",
                 targetUrl: "/collection/alimentation-a"
             },
             {
                 name: "Céréales & Farines",
-                imageUrl: "/assets/categories/cereales-farines.jpg",
+                imageUrl: "/assets/categories/cereales-farines.webp",
                 targetUrl: "/collection/alimentation-a"
             },
             {
                 name: "Produits Vivriers Frais",
-                imageUrl: "/assets/categories/produits-vivriers-frais.jpg",
+                imageUrl: "/assets/categories/produits-vivriers-frais.webp",
                 targetUrl: "/collection/alimentation-a"
             }
         ]
@@ -115,22 +115,22 @@ const DEFAULT_QUAD_CARDS: QuadCategoryCardProps[] = [
         items: [
             {
                 name: "Soins du Visage",
-                imageUrl: "/assets/categories/soins-du-visage.jpg",
+                imageUrl: "/assets/categories/soins-du-visage.webp",
                 targetUrl: "/collection/beaute-hygiene-e"
             },
             {
                 name: "Parfums & Eaux",
-                imageUrl: "/assets/categories/parfums-eaux.jpg",
+                imageUrl: "/assets/categories/parfums-eaux.webp",
                 targetUrl: "/collection/beaute-hygiene-e"
             },
             {
                 name: "Soins Capillaires",
-                imageUrl: "/assets/categories/soins-capillaires.jpg",
+                imageUrl: "/assets/categories/soins-capillaires.webp",
                 targetUrl: "/collection/beaute-hygiene-e"
             },
             {
                 name: "Hygiène Quotidienne",
-                imageUrl: "/assets/categories/hygiene-quotidienne.jpg",
+                imageUrl: "/assets/categories/hygiene-quotidienne.webp",
                 targetUrl: "/collection/beaute-hygiene-e"
             }
         ]

@@ -1029,8 +1029,8 @@ export default function EditProductForm({ product, collectionTree, marketplaceSe
                                         <Input
                                             type="number"
                                             min={1}
-                                            value={variant.deliveryTimeValue || 2}
-                                            onChange={(e) => handleVariantChange(variant.id, 'deliveryTimeValue', parseInt(e.target.value) || 1)}
+                                            value={variant.deliveryTimeValue !== undefined ? variant.deliveryTimeValue : 2}
+                                            onChange={(e) => handleVariantChange(variant.id, 'deliveryTimeValue', e.target.value === '' ? '' : parseInt(e.target.value) || 1)}
                                             className="h-8 text-xs font-bold rounded-lg"
                                         />
                                         <Select

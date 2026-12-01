@@ -1,7 +1,8 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { GET_COLLECTIONS, ADMIN_SYNC_PRODUCT_VARIANT_NAMES } from './queries';
+import { GET_COLLECTIONS, GET_CMS_COLLECTIONS_TREE, ADMIN_SYNC_PRODUCT_VARIANT_NAMES } from './queries';
 import { AIProductAssistantModal } from './ai-product-assistant-modal';
+import { CategoryTreeSelector, expandIdsWithAncestors } from './category-tree-selector';
 import { AhizanAIChatDrawer } from './ai-chat-drawer';
 
 // --- Interfaces ---
@@ -1222,6 +1223,9 @@ export function ProductListComponent() {
     const [selectedOfficialAiImages, setSelectedOfficialAiImages] = useState<any[]>([]);
     const [appliedAiOptionGroups, setAppliedAiOptionGroups] = useState<any[]>([]);
     const [appliedAiVariantsMatrix, setAppliedAiVariantsMatrix] = useState<any[]>([]);
+    const [examinerNewGroupName, setExaminerNewGroupName] = useState('');
+    const [examinerNewGroupValues, setExaminerNewGroupValues] = useState('');
+    const [examinerVariantOptionEdits, setExaminerVariantOptionEdits] = useState<Record<string, Record<string, string>>>({});
     const [cropTargetContext, setCropTargetContext] = useState<'edit' | 'review'>('edit');
 
     // Modal state for Editing Ahizan Product
@@ -1338,6 +1342,30 @@ export function ProductListComponent() {
         queryKey: ['collections'],
         queryFn: () => fetchGraphQL(GET_COLLECTIONS, { options: { take: 200 } }),
     });
+
+    const { data: cmsTreeData } = useQuery({
+        queryKey: ['cmsCollectionsTree'],
+        queryFn: () => fetchGraphQL(GET_CMS_COLLECTIONS_TREE),
+    });
+
+    const { data: globalOptionGroupsData } = useQuery({
+        queryKey: ['globalOptionGroups'],
+        queryFn: () => fetchGraphQL(`
+            query GetGlobalOptionGroups {
+                getGlobalOptionGroups {
+                    id
+                    code
+                    name
+                    options { id code name }
+                }
+            }
+        `),
+    });
+
+    const reviewCollectionTree = (cmsTreeData?.cmsCollectionsTree && cmsTreeData.cmsCollectionsTree.length > 0)
+        ? cmsTreeData.cmsCollectionsTree
+        : (collectionsData?.collections?.items || []).map((c: any) => ({ id: c.id, name: c.name, slug: c.slug }));
+    const globalOptionGroupsList: Array<{ id: string; code: string; name: string; options: Array<{ id: string; code: string; name: string }> }> = globalOptionGroupsData?.getGlobalOptionGroups || [];
 
     // Fetch Vendors
     const { data: vendorsData } = useQuery({
@@ -1776,8 +1804,33 @@ export function ProductListComponent() {
         setOfficialDescription(product.description || '');
         setOfficialSku(product.variants?.[0]?.sku || `AHZ-${product.id}`);
         setOfficialEan((product.variants?.[0]?.customFields as any)?.ean || '');
-        setOfficialCollectionIds((product.collections || []).map((c: any) => c.id));
+        const initialColIds = (product.collections || [])
+            .filter((c: any) => String(c.id) !== '1' && c.name !== '__root_collection__')
+            .map((c: any) => String(c.id));
+        setOfficialCollectionIds(
+            reviewCollectionTree.length > 0 ? expandIdsWithAncestors(reviewCollectionTree, initialColIds) : initialColIds
+        );
         setOfficialFacetValueIds((product.facetValues || []).map((f: any) => f.id));
+        setAppliedAiOptionGroups(
+            Array.isArray((product as any).optionGroups)
+                ? (product as any).optionGroups.map((og: any) => ({
+                    name: og.name,
+                    values: (og.options || []).map((o: any) => o.name).filter(Boolean),
+                }))
+                : []
+        );
+        setExaminerNewGroupName('');
+        setExaminerNewGroupValues('');
+        const initialVarEdits: Record<string, Record<string, string>> = {};
+        for (const v of product.variants || []) {
+            const map: Record<string, string> = {};
+            for (const opt of (v as any).options || []) {
+                const gName = opt.group?.name;
+                if (gName && opt.name) map[gName] = opt.name;
+            }
+            initialVarEdits[String(v.id)] = map;
+        }
+        setExaminerVariantOptionEdits(initialVarEdits);
         setApproveVendorOfferCheckbox(true);
 
         const initialAssets = product.assets || (product.featuredAsset ? [product.featuredAsset] : []);
@@ -1822,6 +1875,7 @@ export function ProductListComponent() {
         specs: any[];
         optionGroups?: any[];
         selectedVariants?: any[];
+        variantOptionUpdates?: Array<{ variantId: string; options: Array<{ groupName: string; valueName: string }> }>;
         isSpamRejection?: boolean;
         rejectionReason?: string;
         targetProductIdToRegraft?: string;
@@ -1922,9 +1976,24 @@ export function ProductListComponent() {
                 description: data.description?.trim() || undefined,
                 collectionIds: targetCollectionIds,
                 facetValueIds: data.facetValueIds && data.facetValueIds.length > 0 ? data.facetValueIds : undefined,
+                optionGroups: data.optionGroups && data.optionGroups.length > 0
+                    ? data.optionGroups.map((g: any) => ({ name: g.name, values: g.values }))
+                    : undefined,
                 approveVendorOffer: false, // Do not auto-approve seller offers; admin approves declinations and offers manually!
                 selectedImages: formattedImages.length > 0 ? formattedImages : undefined,
             });
+
+            if (data.variantOptionUpdates && data.variantOptionUpdates.length > 0) {
+                for (const upd of data.variantOptionUpdates) {
+                    if (upd.options.length > 0) {
+                        await fetchGraphQL(ADMIN_CONFIGURE_VARIANT_OPTIONS, {
+                            variantId: upd.variantId,
+                            options: upd.options,
+                        }).catch(() => null);
+                    }
+                }
+                await fetchGraphQL(ADMIN_SYNC_PRODUCT_VARIANT_NAMES, { productId: currentProdId }).catch(() => null);
+            }
 
             // Close all modals immediately (No blocking delay)
             setIsAiAssistantOpen(false);
@@ -2088,6 +2157,26 @@ export function ProductListComponent() {
 
                 const createdProd = res?.adminReviewProduct;
                 setCreatedOfficialProduct(createdProd || reviewProduct);
+
+                const editedEntries = Object.entries(examinerVariantOptionEdits)
+                    .map(([variantId, optMap]) => ({
+                        variantId,
+                        options: Object.entries(optMap)
+                            .filter(([g, v]) => g.trim() && v.trim())
+                            .map(([groupName, valueName]) => ({ groupName: groupName.trim(), valueName: valueName.trim() })),
+                    }))
+                    .filter(item => item.options.length > 0);
+                if (editedEntries.length > 0) {
+                    for (const upd of editedEntries) {
+                        await fetchGraphQL(ADMIN_CONFIGURE_VARIANT_OPTIONS, {
+                            variantId: upd.variantId,
+                            options: upd.options,
+                        }).catch(() => null);
+                    }
+                    await fetchGraphQL(ADMIN_SYNC_PRODUCT_VARIANT_NAMES, {
+                        productId: createdProd?.id || reviewProduct.id,
+                    }).catch(() => null);
+                }
 
                 if (createdProd?.id) {
                     const updatedOffers = await fetchGraphQL(GET_SELLER_OFFERS_FOR_PRODUCT, { productId: createdProd.id });
@@ -3977,35 +4066,24 @@ export function ProductListComponent() {
                                                 </div>
                                             </div>
 
-                                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px' }}>
-                                                <div>
-                                                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>
-                                                        Catégorie Catalogue Principale
-                                                    </label>
-                                                    <select
-                                                        value={officialCollectionIds[0] || ''}
-                                                        onChange={e => setOfficialCollectionIds(e.target.value ? [e.target.value] : [])}
-                                                        style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '13px', background: '#ffffff' }}
-                                                    >
-                                                        <option value="">Sélectionner une catégorie...</option>
-                                                        {collectionsData?.collections?.items?.map((c: any) => (
-                                                            <option key={c.id} value={c.id}>{c.name}</option>
-                                                        ))}
-                                                    </select>
-                                                </div>
-                                                <div>
-                                                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>
-                                                        Courte Description d'accroche (SEO)
-                                                    </label>
-                                                    <input
-                                                        type="text"
-                                                        value={officialShortDescription}
-                                                        onChange={e => setOfficialShortDescription(e.target.value)}
-                                                        placeholder="Résumé en 1 phrase pour la recherche..."
-                                                        style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '13px' }}
-                                                    />
-                                                </div>
+                                            <div>
+                                                <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>
+                                                    Courte Description d'accroche (SEO)
+                                                </label>
+                                                <input
+                                                    type="text"
+                                                    value={officialShortDescription}
+                                                    onChange={e => setOfficialShortDescription(e.target.value)}
+                                                    placeholder="Résumé en 1 phrase pour la recherche..."
+                                                    style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '13px' }}
+                                                />
                                             </div>
+
+                                            <CategoryTreeSelector
+                                                collectionTree={reviewCollectionTree}
+                                                selectedIds={officialCollectionIds}
+                                                onChangeSelectedIds={nextIds => setOfficialCollectionIds(nextIds)}
+                                            />
 
                                             <div>
                                                 <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>
@@ -4054,41 +4132,231 @@ export function ProductListComponent() {
                                             </div>
                                         </div>
 
-                                        {/* Section 3: Filtres & Facettes (Marque, Caractéristiques) */}
-                                        {facetsData?.facets?.items && facetsData.facets.items.length > 0 && (
-                                            <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '16px', padding: '18px', display: 'grid', gap: '14px' }}>
-                                                <div style={{ fontSize: '12px', fontWeight: 800, textTransform: 'uppercase', color: '#0f172a', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                                    <span>🎯</span> Filtres &amp; Facettes Catalogue
+                                        {/* Section 3: Variantes soumises par le vendeur (avec correction directe des options) */}
+                                        <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '12px', padding: '16px', display: 'grid', gap: '10px' }}>
+                                            <div>
+                                                <div style={{ fontSize: '12px', fontWeight: 800, textTransform: 'uppercase', color: '#0f172a' }}>
+                                                    Variantes soumises par le vendeur ({reviewProduct.variants?.length || 0})
                                                 </div>
-                                                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', maxHeight: '160px', overflowY: 'auto' }}>
-                                                    {facetsData.facets.items.map((facet: any) =>
-                                                        (facet.values || []).map((val: any) => {
-                                                            const isChecked = officialFacetValueIds.includes(val.id);
-                                                            return (
-                                                                <button
-                                                                    key={val.id}
-                                                                    type="button"
-                                                                    onClick={() => {
-                                                                        setOfficialFacetValueIds(prev =>
-                                                                            isChecked ? prev.filter(id => id !== val.id) : [...prev, val.id]
-                                                                        );
-                                                                    }}
-                                                                    style={{
-                                                                        padding: '5px 12px', borderRadius: '20px', fontSize: '11px', fontWeight: 700, cursor: 'pointer',
-                                                                        border: isChecked ? '1px solid #2563eb' : '1px solid #cbd5e1',
-                                                                        background: isChecked ? '#eff6ff' : '#f8fafc',
-                                                                        color: isChecked ? '#1d4ed8' : '#475569',
-                                                                        transition: 'all 0.15s',
-                                                                    }}
-                                                                >
-                                                                    {isChecked ? '✓ ' : ''}{facet.name} : {val.name}
-                                                                </button>
-                                                            );
-                                                        })
-                                                    )}
+                                                <div style={{ fontSize: '12px', color: '#64748b', marginTop: '2px' }}>
+                                                    Vérifiez la photo de chaque variante et corrigez son option (ex: Couleur, Taille) directement si besoin.
                                                 </div>
                                             </div>
-                                        )}
+                                            {(!reviewProduct.variants || reviewProduct.variants.length === 0) ? (
+                                                <div style={{ fontSize: '12px', color: '#64748b' }}>Aucune variante soumise.</div>
+                                            ) : (
+                                                <div style={{ display: 'grid', gap: '8px' }}>
+                                                    {reviewProduct.variants.map((v: any) => {
+                                                        const varImg = v.featuredAsset?.preview || reviewProduct.featuredAsset?.preview;
+                                                        const currentEdits = examinerVariantOptionEdits[String(v.id)] || {};
+                                                        const activeGroups = appliedAiOptionGroups.length > 0
+                                                            ? appliedAiOptionGroups
+                                                            : (v.options || []).map((o: any) => ({ name: o.group?.name || 'Option', values: [o.name] }));
+
+                                                        return (
+                                                            <div
+                                                                key={v.id}
+                                                                style={{
+                                                                    display: 'flex',
+                                                                    alignItems: 'flex-start',
+                                                                    gap: '12px',
+                                                                    padding: '10px',
+                                                                    borderRadius: '8px',
+                                                                    border: '1px solid #e2e8f0',
+                                                                    background: '#f8fafc',
+                                                                    flexWrap: 'wrap',
+                                                                }}
+                                                            >
+                                                                {varImg ? (
+                                                                    <img
+                                                                        src={varImg}
+                                                                        alt={v.name || ''}
+                                                                        style={{ width: '56px', height: '56px', borderRadius: '6px', objectFit: 'cover', border: '1px solid #cbd5e1', background: '#fff' }}
+                                                                    />
+                                                                ) : (
+                                                                    <div style={{ width: '56px', height: '56px', borderRadius: '6px', background: '#e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '10px', color: '#64748b' }}>
+                                                                        Pas d'image
+                                                                    </div>
+                                                                )}
+                                                                <div style={{ flex: 1, minWidth: '220px' }}>
+                                                                    <div style={{ fontSize: '13px', fontWeight: 700, color: '#0f172a' }}>{v.name || reviewProduct.name}</div>
+                                                                    <div style={{ fontSize: '12px', color: '#475569', marginTop: '2px' }}>
+                                                                        Prix : <strong>{Math.round((v.price || 0) / 100).toLocaleString('fr-FR')} FCFA</strong> • Stock : <strong>{v.stockOnHand ?? 0}</strong>
+                                                                        {v.sku ? ` • SKU : ${v.sku}` : ''}
+                                                                    </div>
+                                                                    {activeGroups.length > 0 && (
+                                                                        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '8px' }}>
+                                                                            {activeGroups.map((grp: any) => {
+                                                                                const existingGrp = globalOptionGroupsList.find(g => g.name.toLowerCase() === grp.name.toLowerCase());
+                                                                                const choices = Array.from(new Set([
+                                                                                    ...(grp.values || []),
+                                                                                    ...(existingGrp?.options?.map(o => o.name) || []),
+                                                                                ]));
+                                                                                const currentVal = currentEdits[grp.name] ?? '';
+                                                                                return (
+                                                                                    <label key={grp.name} style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '12px', background: '#ffffff', padding: '4px 8px', borderRadius: '6px', border: '1px solid #cbd5e1' }}>
+                                                                                        <span style={{ fontWeight: 700, color: '#334155' }}>{grp.name} :</span>
+                                                                                        <select
+                                                                                            value={choices.includes(currentVal) ? currentVal : '__custom__'}
+                                                                                            onChange={e => {
+                                                                                                const val = e.target.value;
+                                                                                                if (val !== '__custom__') {
+                                                                                                    setExaminerVariantOptionEdits(prev => ({
+                                                                                                        ...prev,
+                                                                                                        [String(v.id)]: { ...(prev[String(v.id)] || {}), [grp.name]: val },
+                                                                                                    }));
+                                                                                                }
+                                                                                            }}
+                                                                                            style={{ border: 'none', background: 'transparent', fontSize: '12px', fontWeight: 600, color: '#0f172a', cursor: 'pointer' }}
+                                                                                        >
+                                                                                            <option value="">-- Choisir --</option>
+                                                                                            {choices.map((c: string) => (
+                                                                                                <option key={c} value={c}>{c}</option>
+                                                                                            ))}
+                                                                                            {currentVal && !choices.includes(currentVal) && (
+                                                                                                <option value="__custom__">{currentVal}</option>
+                                                                                            )}
+                                                                                        </select>
+                                                                                    </label>
+                                                                                );
+                                                                            })}
+                                                                        </div>
+                                                                    )}
+                                                                </div>
+                                                            </div>
+                                                        );
+                                                    })}
+                                                </div>
+                                            )}
+                                        </div>
+
+                                        {/* Section 3b: Option Groups du catalogue officiel */}
+                                        <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '12px', padding: '16px', display: 'grid', gap: '12px' }}>
+                                            <div>
+                                                <div style={{ fontSize: '12px', fontWeight: 800, textTransform: 'uppercase', color: '#0f172a' }}>
+                                                    Option Groups du catalogue officiel
+                                                </div>
+                                                <div style={{ fontSize: '12px', color: '#64748b', marginTop: '2px' }}>
+                                                    Sélectionnez les groupes d'options existants sur la plateforme ou ajoutez-en un nouveau.
+                                                </div>
+                                            </div>
+
+                                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                                                {globalOptionGroupsList.map(grp => {
+                                                    const isSelected = appliedAiOptionGroups.some((g: any) => g.name.toLowerCase() === grp.name.toLowerCase());
+                                                    return (
+                                                        <button
+                                                            key={grp.id}
+                                                            type="button"
+                                                            onClick={() => {
+                                                                setAppliedAiOptionGroups(prev =>
+                                                                    isSelected
+                                                                        ? prev.filter((g: any) => g.name.toLowerCase() !== grp.name.toLowerCase())
+                                                                        : [...prev, { name: grp.name, values: (grp.options || []).slice(0, 6).map(o => o.name) }]
+                                                                );
+                                                            }}
+                                                            style={{
+                                                                padding: '6px 12px',
+                                                                borderRadius: '8px',
+                                                                fontSize: '12px',
+                                                                fontWeight: 600,
+                                                                cursor: 'pointer',
+                                                                border: isSelected ? '1px solid #16a34a' : '1px solid #cbd5e1',
+                                                                background: isSelected ? '#f0fdf4' : '#f8fafc',
+                                                                color: isSelected ? '#166534' : '#334155',
+                                                            }}
+                                                        >
+                                                            {isSelected ? '✓ ' : '+ '}{grp.name}
+                                                        </button>
+                                                    );
+                                                })}
+                                            </div>
+
+                                            {appliedAiOptionGroups.length > 0 && (
+                                                <div style={{ display: 'grid', gap: '8px' }}>
+                                                    {appliedAiOptionGroups.map((sg: any, idx: number) => {
+                                                        const existing = globalOptionGroupsList.find(g => g.name.toLowerCase() === sg.name.toLowerCase());
+                                                        const allVals = Array.from(new Set([...(existing?.options?.map(o => o.name) || []), ...(sg.values || [])]));
+                                                        return (
+                                                            <div key={idx} style={{ border: '1px solid #e2e8f0', borderRadius: '8px', padding: '10px', background: '#f8fafc' }}>
+                                                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+                                                                    <strong style={{ fontSize: '13px', color: '#0f172a' }}>{sg.name}</strong>
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => setAppliedAiOptionGroups(prev => prev.filter((_, i) => i !== idx))}
+                                                                        style={{ background: 'none', border: 'none', color: '#dc2626', fontSize: '12px', cursor: 'pointer', fontWeight: 700 }}
+                                                                    >
+                                                                        Retirer
+                                                                    </button>
+                                                                </div>
+                                                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                                                                    {allVals.map(val => {
+                                                                        const checked = (sg.values || []).includes(val);
+                                                                        return (
+                                                                            <button
+                                                                                key={val}
+                                                                                type="button"
+                                                                                onClick={() => {
+                                                                                    setAppliedAiOptionGroups(prev =>
+                                                                                        prev.map((g, i) => i !== idx ? g : {
+                                                                                            ...g,
+                                                                                            values: checked ? g.values.filter((v: string) => v !== val) : [...g.values, val],
+                                                                                        })
+                                                                                    );
+                                                                                }}
+                                                                                style={{
+                                                                                    padding: '4px 10px',
+                                                                                    borderRadius: '6px',
+                                                                                    fontSize: '12px',
+                                                                                    cursor: 'pointer',
+                                                                                    border: checked ? '1px solid #16a34a' : '1px solid #cbd5e1',
+                                                                                    background: checked ? '#dcfce7' : '#ffffff',
+                                                                                    color: checked ? '#166534' : '#475569',
+                                                                                    fontWeight: checked ? 700 : 500,
+                                                                                }}
+                                                                            >
+                                                                                {checked ? '✓ ' : ''}{val}
+                                                                            </button>
+                                                                        );
+                                                                    })}
+                                                                </div>
+                                                            </div>
+                                                        );
+                                                    })}
+                                                </div>
+                                            )}
+
+                                            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', borderTop: '1px solid #e2e8f0', paddingTop: '10px' }}>
+                                                <input
+                                                    type="text"
+                                                    placeholder="Nouveau groupe (ex: Pointure)"
+                                                    value={examinerNewGroupName}
+                                                    onChange={e => setExaminerNewGroupName(e.target.value)}
+                                                    style={{ padding: '7px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '12px', minWidth: '170px' }}
+                                                />
+                                                <input
+                                                    type="text"
+                                                    placeholder="Valeurs séparées par virgule (ex: 40, 41, 42)"
+                                                    value={examinerNewGroupValues}
+                                                    onChange={e => setExaminerNewGroupValues(e.target.value)}
+                                                    style={{ flex: 1, padding: '7px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '12px', minWidth: '200px' }}
+                                                />
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        const name = examinerNewGroupName.trim();
+                                                        const values = examinerNewGroupValues.split(',').map(s => s.trim()).filter(Boolean);
+                                                        if (!name || values.length === 0) return;
+                                                        setAppliedAiOptionGroups(prev => [...prev.filter((g: any) => g.name.toLowerCase() !== name.toLowerCase()), { name, values }]);
+                                                        setExaminerNewGroupName('');
+                                                        setExaminerNewGroupValues('');
+                                                    }}
+                                                    style={{ padding: '7px 12px', borderRadius: '6px', border: '1px solid #cbd5e1', background: '#f1f5f9', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
+                                                >
+                                                    + Ajouter
+                                                </button>
+                                            </div>
+                                        </div>
                                         {/* Section 4: Visuels & Packshots Officiels */}
                                         <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '16px', padding: '18px', display: 'grid', gap: '14px' }}>
                                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -4293,9 +4561,35 @@ export function ProductListComponent() {
 
                                         {/* Target Variant Selection in Step 1 */}
                                         {selectedTargetProduct && selectedTargetProduct.id !== reviewProduct?.id && (
-                                            <div style={{ padding: '14px', background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: '12px' }}>
-                                                <div style={{ fontSize: '13px', fontWeight: 800, color: '#1e293b', marginBottom: '8px' }}>
-                                                    🎯 Mode d'assignation sous "{selectedTargetProduct.name}" :
+                                            <div style={{ padding: '14px', background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: '12px', display: 'grid', gap: '12px' }}>
+                                                {/* Aperçu visuel clair du produit cible */}
+                                                <div style={{ display: 'flex', alignItems: 'center', gap: '12px', padding: '10px', background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '8px' }}>
+                                                    {selectedTargetProduct.featuredAsset?.preview ? (
+                                                        <img
+                                                            src={selectedTargetProduct.featuredAsset.preview}
+                                                            alt={selectedTargetProduct.name}
+                                                            style={{ width: '64px', height: '64px', borderRadius: '8px', objectFit: 'cover', border: '1px solid #cbd5e1', background: '#fff' }}
+                                                        />
+                                                    ) : (
+                                                        <div style={{ width: '64px', height: '64px', borderRadius: '8px', background: '#e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '11px', color: '#64748b' }}>
+                                                            Pas d'image
+                                                        </div>
+                                                    )}
+                                                    <div style={{ flex: 1 }}>
+                                                        <div style={{ fontSize: '11px', fontWeight: 800, color: '#0284c7', textTransform: 'uppercase' }}>
+                                                            Fiche officielle sélectionnée (#{selectedTargetProduct.id})
+                                                        </div>
+                                                        <div style={{ fontSize: '14px', fontWeight: 800, color: '#0f172a', marginTop: '2px' }}>
+                                                            {selectedTargetProduct.name}
+                                                        </div>
+                                                        <div style={{ fontSize: '12px', color: '#64748b', marginTop: '2px' }}>
+                                                            {(selectedTargetProduct.collections || []).filter((c: any) => c.name !== '__root_collection__').map((c: any) => c.name).join(', ') || 'Catalogue officiel'} • {selectedTargetProduct.variants?.length || 0} variante(s)
+                                                        </div>
+                                                    </div>
+                                                </div>
+
+                                                <div style={{ fontSize: '13px', fontWeight: 800, color: '#1e293b' }}>
+                                                    Mode d'assignation sous "{selectedTargetProduct.name}" :
                                                 </div>
                                                 <label style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '8px 10px', background: !selectedTargetVariantId ? '#eff6ff' : '#ffffff', border: !selectedTargetVariantId ? '2px solid #2563eb' : '1px solid #e2e8f0', borderRadius: '8px', cursor: 'pointer', marginBottom: '6px' }}>
                                                     <input

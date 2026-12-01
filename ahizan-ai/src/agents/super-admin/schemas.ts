@@ -19,7 +19,10 @@ export const technicalSpecSchema = z.object({
 
 export const optionGroupSuggestionSchema = z.object({
   name: z.string().describe('Nom du groupe d\'option (ex: Couleur, Capacité de Stockage, Taille, Pointure)'),
-  values: z.array(z.string()).describe('Ensemble des valeurs possibles officielles (ex: ["Argent", "Noir Minuit", "Or Érable"])'),
+  values: z.array(z.string()).describe('Ensemble des valeurs retenues pour ce produit (ex: ["Noir", "Blanc"])'),
+  existingGroupId: z.string().optional().describe('ID du groupe d\'option existant sur Ahizan s\'il existe déjà'),
+  isNewGroup: z.boolean().optional().describe('true uniquement si ce groupe d\'option n\'existe pas encore sur la plateforme et doit être créé'),
+  newValues: z.array(z.string()).optional().describe('Valeurs qui n\'existent pas encore dans ce groupe et doivent être ajoutées'),
 });
 
 export const variantSuggestionSchema = z.object({
@@ -53,8 +56,9 @@ export const proposedOfficialProductSchema = z.object({
   description: z.string().optional().describe('Description détaillée avec mise en page HTML propre, structurée et riche (<h3>, <p>, <ul>, <li>, <strong>)'),
   seoTitle: z.string().describe('Titre SEO optimisé pour les moteurs de recherche et acheteurs au Bénin (50-70 caractères)'),
   seoDescription: z.string().describe('Meta description SEO attractive incitant au clic (120-160 caractères)'),
-  categoryName: z.string().optional().describe('Nom exact de la catégorie / collection officielle sélectionnée'),
-  collectionId: z.string().optional().describe('ID exact de la collection officielle choisie dans la liste fournie'),
+  categoryName: z.string().optional().describe('Nom exact de la catégorie / collection officielle principale sélectionnée'),
+  collectionId: z.string().optional().describe('ID exact de la collection officielle principale choisie dans la liste fournie (jamais 1 / __root_collection__)'),
+  collectionIds: z.array(z.string()).optional().describe('Liste complète des IDs de collections pertinentes (incluant sous-collections et leurs parents)'),
 
   // Vision & Vérité
   visualOcrInsights: visualOcrInsightsSchema.optional(),
@@ -91,6 +95,9 @@ export const duplicateMatchSchema = z.object({
   confidence: z.number().min(0).max(1).describe('Niveau de certitude de 0 à 1'),
   targetProductId: z.string().optional().describe('ID du produit officiel cible pour re-greffage'),
   targetProductName: z.string().optional().describe('Nom du produit officiel existant'),
+  targetProductImage: z.string().optional().describe('URL image du produit officiel existant'),
+  targetProductCollections: z.array(z.string()).optional().describe('Collections du produit officiel existant'),
+  targetProductVariantsCount: z.number().optional().describe('Nombre de variantes du produit officiel existant'),
   similarityScore: z.number().optional().describe('Score de similarité textuelle/sémantique'),
   reason: z.string().optional().describe('Explication de la détection de doublon'),
 });
@@ -103,12 +110,28 @@ export const qualityScoreAuditSchema = z.object({
   strengths: z.array(z.string()).describe('Points forts de la fiche'),
 });
 
+export const sellerVariantSummarySchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  sku: z.string().optional(),
+  price: z.number(),
+  stockOnHand: z.number(),
+  imageUrl: z.string().optional(),
+  options: z.array(z.object({
+    groupName: z.string(),
+    value: z.string(),
+  })).optional(),
+});
+
 export const productApprovalAnalysisSchema = z.object({
   productId: z.string().describe('ID du produit analysé'),
+  aiStatus: z.enum(['OK', 'NO_CREDITS', 'ERROR']).optional().describe('Statut réel du moteur IA (détecte les manques de crédit ou erreurs API)'),
+  aiErrorMessage: z.string().optional().describe('Message clair en cas de crédit épuisé ou d\'erreur IA'),
   recommendation: z.enum(['APPROVE_OFFICIAL', 'REGRAFT_EXISTING', 'REQUEST_INFORMATION', 'REJECT']).describe('Action recommandée'),
   confidence: z.number().min(0).max(1).describe('Indice de confiance de la recommandation'),
   decisionRationale: z.string().describe('Justification détaillée de la recommandation'),
   duplicateMatch: duplicateMatchSchema,
+  sellerVariants: z.array(sellerVariantSummarySchema).optional().describe('Variantes réellement soumises par le vendeur avec photo, prix, stock et options'),
   proposedOfficialProduct: proposedOfficialProductSchema,
   proposals: z.record(z.string(), proposedOfficialProductSchema).optional().describe('Map des propositions par id d\'hypothèse (VISUAL_TRUTH, SELLER_CLAIM, RAW)'),
   detectedContradictions: z.array(detectedContradictionSchema).optional().describe('Liste des incohérences détectées entre le texte vendeur et les visuels'),

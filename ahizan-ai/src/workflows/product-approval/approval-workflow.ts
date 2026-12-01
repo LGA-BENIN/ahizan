@@ -23,10 +23,8 @@ export class ProductApprovalWorkflow {
     if (rawUrl.startsWith('http://') || rawUrl.startsWith('https://')) {
       return rawUrl;
     }
-    const backendUrl = process.env.VENDURE_ADMIN_API_URL 
-      ? process.env.VENDURE_ADMIN_API_URL.replace(/\/admin-api\/?$/, '')
-      : 'http://ahizan_backend:3000';
-    return `${backendUrl.replace(/\/$/, '')}/${rawUrl.replace(/^\//, '')}`;
+    const publicBase = process.env.PUBLIC_ASSET_BASE_URL || 'https://api.ahizan.com';
+    return `${publicBase.replace(/\/$/, '')}/${rawUrl.replace(/^\//, '')}`;
   }
 
   private resolveInternalAssetUrl(rawUrl: string): string {
@@ -63,34 +61,26 @@ export class ProductApprovalWorkflow {
     const assets: any[] = product.assets || (product.featuredAsset ? [product.featuredAsset] : []);
     const assetsCount = assets.length;
     const variantsCount = product.variants?.length || 0;
-    const vendorName = product.customFields?.vendor?.name || 'Vendeur Marchand';
     const mainVariant = product.variants?.[0];
     const sellerPrice = mainVariant?.price || 0;
 
-    // 2. Duplicate detection scan against official catalog
+    // Build complete list of seller-submitted variants for visual & commercial verification
+    const sellerVariants = (product.variants || []).map((v: any) => ({
+      id: String(v.id),
+      name: v.name || rawName,
+      sku: v.sku || undefined,
+      price: Number(v.price || 0),
+      stockOnHand: Number(v.stockOnHand ?? 0),
+      imageUrl: v.featuredAsset?.preview ? this.resolveAssetUrl(v.featuredAsset.preview) : (assets[0]?.preview ? this.resolveAssetUrl(assets[0].preview) : undefined),
+      options: (v.options || []).map((o: any) => ({
+        groupName: o.group?.name || o.group?.code || 'Option',
+        value: o.name || o.code || '',
+      })),
+    }));
+
     const titleWords = rawName.split(/\s+/).filter((w: string) => w.length > 1);
     const brandGuess = titleWords[0] || 'Marque';
     const modelGuess = titleWords.slice(1, 4).join(' ') || rawName;
-
-    const duplicatesResult = await this.toolRegistry.execute(
-      'findPotentialDuplicates',
-      { query: rawName, brand: brandGuess, excludeId: productId },
-      context
-    ).catch(() => ({ duplicates: [] }));
-
-    const matches: any[] = duplicatesResult?.duplicates || [];
-    const topMatch = matches.length > 0 ? matches[0] : null;
-
-    const duplicateMatch: DuplicateMatchInfo = {
-      found: !!topMatch && topMatch.similarityScore >= 0.5,
-      confidence: topMatch ? Math.min(topMatch.similarityScore + 0.1, 0.98) : 0,
-      targetProductId: topMatch?.id,
-      targetProductName: topMatch?.name,
-      similarityScore: topMatch?.similarityScore,
-      reason: topMatch
-        ? `Concordance catalogue identifiée avec la fiche officielle #${topMatch.id} "${topMatch.name}".`
-        : 'Aucun produit similaire détecté dans le catalogue officiel validé.'
-    };
 
     // 3. Quality score engine (0 to 100)
     let score = 0;
@@ -151,10 +141,13 @@ export class ProductApprovalWorkflow {
       strengths
     };
 
-    // 4. Baseline heuristic for Master Product
+    // 4. Baseline heuristic for Master Product (never use __root_collection__ / ID 1)
     const cleanedTitle = `${brandGuess} ${modelGuess}`.replace(/\s+/g, ' ').trim();
-    const collectionName = product.collections?.[0]?.name || 'Catalogue Général';
-    const collectionId = product.collections?.[0]?.id || '';
+    const validProductCollections = (product.collections || []).filter(
+      (c: any) => c && c.name !== '__root_collection__' && c.slug !== '__root_collection__' && String(c.id) !== '1'
+    );
+    const collectionName = validProductCollections[0]?.name || '';
+    const collectionId = validProductCollections[0]?.id ? String(validProductCollections[0].id) : '';
 
     // Détection basique heuristique anti-spam (ex: "laissez moi", "test", "...", vide)
     const isNonsenseText = /^(laissez\s*moi|test|azerty|asdf|produit\s*test|non|rien|\.{2,}|x{3,})$/i.test(rawName) || rawName.length < 3;
@@ -225,7 +218,8 @@ export class ProductApprovalWorkflow {
     };
 
     const detectedContradictions: any[] = [];
-    const hypotheses: any[] = [];
+    let aiStatus: 'OK' | 'NO_CREDITS' | 'ERROR' = 'OK';
+    let aiErrorMessage: string | undefined;
 
     // 4.b LLM Multimodal Analysis & Structured Generation
     try {
@@ -250,54 +244,71 @@ export class ProductApprovalWorkflow {
         }
       }
 
-      // Récupération des collections existantes sur la plateforme
-      let availableCollections: Array<{ id: string; name: string }> = [];
+      // Récupération des collections existantes et des Option Groups globaux sur la plateforme
+      let availableCollections: Array<{ id: string; name: string; parent?: { id: string; name: string } }> = [];
+      let globalOptionGroups: Array<{ id: string; code: string; name: string; options: Array<{ id: string; code: string; name: string }> }> = [];
       try {
-        availableCollections = await this.toolRegistry.execute('listCollections', { take: 200 }, context);
+        const [colsRes, ogRes] = await Promise.all([
+          this.toolRegistry.execute('listCollections', { take: 200 }, context).catch(() => []),
+          this.toolRegistry.execute('getGlobalOptionGroups', {}, context).catch(() => []),
+        ]);
+        if (Array.isArray(colsRes)) availableCollections = colsRes;
+        if (Array.isArray(ogRes)) globalOptionGroups = ogRes;
       } catch {}
-      const collectionsSummary = availableCollections.map(c => `[ID: "${c.id}"] "${c.name}"`).join('\n');
 
-      const promptInstructions = `Tu es l'Inspecteur Qualité & Expert Catalogue E-Commerce d'Ahizan Marketplace au Bénin.
+      const collectionsSummary = availableCollections
+        .map(c => {
+          const parentLabel = c.parent?.name && c.parent.name !== '__root_collection__' ? `${c.parent.name} > ` : '';
+          return `[ID: "${c.id}"] "${parentLabel}${c.name}"`;
+        })
+        .join('\n');
 
-MISSION CRITIQUE : NORMALISATION DE LA FICHE OFFICIELLE DU PRODUIT MAÎTRE (TITRE RICHE & VENDEUR, CATÉGORISATION EXACTE, DESCRIPTION HTML, SEO & SPÉCIFICATIONS TECHNIQUES).
+      const optionGroupsSummary = globalOptionGroups
+        .map(g => `[ID: "${g.id}"] "${g.name}" -> valeurs existantes: ${(g.options || []).map(o => o.name).join(', ') || 'aucune'}`)
+        .join('\n');
 
-1. OBSERVATION VISUELLE & OCR APPROFONDI :
-   - Analyse méticuleusement chaque image fournie : lis tout le texte imprimé (boîtes, emballages, appareil, logos, références techniques, modèle exact, coloris, connectique).
-   - Renseigne 'visualOcrInsights' avec la marque détectée, le modèle exact, le texte OCR lisible et la couleur réelle.
-   - Compare la réalité visuelle observée avec le texte déclaré par le vendeur ("${rawName}").
-   - Détermine 'truthScore' (0-100), 'truthLevel' ('HIGH' | 'MEDIUM' | 'LOW' | 'SUSPICIOUS') et 'truthRationale'.
+      const sellerVariantsSummary = sellerVariants.length > 0
+        ? sellerVariants.map((v: any, idx: number) =>
+            `  ${idx + 1}. "${v.name}" | Prix: ${v.price} FCFA | Stock: ${v.stockOnHand} | Options: ${(v.options || []).map((o: any) => `${o.groupName}=${o.value}`).join(', ') || 'aucune'}`
+          ).join('\n')
+        : '  Aucune variante spécifique déclarée';
 
-2. TITRE DU PRODUIT MAÎTRE ('name') — COMPLET, VENDEUR, RICHE ET PROFESSIONNEL :
-   - Rédige un titre e-commerce COMPLET, DÉTAILLÉ, PROFESSIONNEL et VENDEUR pour le catalogue central officiel Ahizan.
-   - Formule d'excellence : [Type de produit précis] [Marque] [Modèle / Référence exacte] [Spécifications majeures clés / Technologie / Format / Finition].
-   - Exemples de titres attendus :
-     • Pour un microphone : "Microphone à Condensateur Professionnel ZGEER NW-800 Studio Cardioïde XLR Faible Bruit"
-     • Pour un smartphone : "Smartphone Samsung Galaxy S8 Écran Infinity 5.8'' Super AMOLED 64Go Double SIM 4G"
-     • Pour un iPhone : "Smartphone Apple iPhone 13 5G Puce A15 Bionic Écran Super Retina XDR 128Go"
-     • Pour un PC : "Ordinateur Portable HP 15-dw Intel Core i5 8Go RAM 512Go SSD Windows 11"
-     • Pour une TV : "Téléviseur Smart TV LG 55 pouces 4K UHD HDR webOS ThinQ AI"
-     • Pour un vêtement : "Robe Longue d'Été Fleurie Style Bohème Chic Coupe Évasée Col V"
-   - Le titre ne doit JAMAIS être tronqué ou réducteur. Il doit maximiser le SEO et la clarté pour l'acheteur.
+      const promptInstructions = `Tu es l'Inspecteur Qualité & Expert Catalogue d'Ahizan Marketplace au Bénin.
 
-3. CLASSIFICATION OBLIGATOIRE DANS LA BONNE COLLECTION ('collectionId' & 'categoryName') :
-   - Sélectionne la catégorie la plus pertinente parmi la liste officielle suivante :
-${collectionsSummary || '[ID: "1"] "Catalogue Général"'}
-   - TU DOIS OBLIGATOIREMENT renseigner 'collectionId' avec l'ID exact entre crochets [ID: "xxx"] de la collection choisie.
-   - Renseigne 'categoryName' avec le nom exact de la collection.
+MISSION : NORMALISER LA FICHE OFFICIELLE DU PRODUIT MAÎTRE.
 
-4. SPÉCIFICATIONS TECHNIQUES & FACETTES DE FILTRAGE ('technicalSpecs') :
-   - Identifie 4 à 8 critères techniques majeurs (Marque, Modèle, Connectique, Autonomie, Matériaux, Puissance, Garantie, etc.).
-   - Renseigne un 'facetKey' normalisé (ex: 'brand', 'model', 'connectivity', 'warranty', 'authenticity').
+1. OBSERVATION VISUELLE & OCR :
+   - Analyse chaque image : lis marque, modèle exact, couleur, capacité, texte sur l'emballage.
+   - Renseigne 'visualOcrInsights' et 'truthScore' (0-100).
 
-5. DESCRIPTION HTML RICHE ('description') ET DESCRIPTION COURTE ('shortDescription') :
-   - Rédige une description complète, soignée et structurée en HTML propre (<h3>, <p>, <ul>, <li>, <strong>) avec présentation du produit, points forts et caractéristiques, contenu du coffret et garantie Ahizan Bénin.
+2. TITRE DU PRODUIT MAÎTRE ('name') :
+   - Titre e-commerce complet, clair et vendeur : [Type de produit] [Marque] [Modèle] [Spécifications majeures].
+   - Ne restreins pas le titre à une seule couleur/taille s'il y a plusieurs variantes.
 
-DONNÉES DU PRODUIT VENDEUR :
+3. COLLECTIONS ('collectionId', 'collectionIds', 'categoryName') :
+   - Choisis la ou les collections les plus pertinentes dans cette liste officielle (N'INVENTE JAMAIS d'ID, n'utilise JAMAIS "__root_collection__") :
+${collectionsSummary || 'Aucune collection récupérée'}
+   - Renseigne 'collectionId' avec l'ID principal choisi, 'collectionIds' avec tous les IDs pertinents, et 'categoryName' avec le nom exact.
+
+4. OPTION GROUPS ('optionGroups') — TRÈS IMPORTANT :
+   - Voici les Option Groups déjà existants sur Ahizan :
+${optionGroupsSummary || 'Aucun groupe existant'}
+   - Analyse les variantes soumises par le vendeur et le type de produit.
+   - Choisis EN PRIORITÉ parmi ces Option Groups existants (renseigne 'existingGroupId', 'isNewGroup': false, et les 'values' pertinentes ; si une valeur manque dans le groupe existant, mets-la dans 'newValues').
+   - UNIQUEMENT si aucun groupe existant ne convient, propose un nouveau groupe avec 'isNewGroup': true et ses 'values'.
+   - Si le produit n'a pas de déclinaison (produit simple unique), laisse 'optionGroups' vide [].
+
+5. DESCRIPTION HTML ('description') & DESCRIPTION COURTE ('shortDescription') :
+   - Rédige une description claire et structurée en HTML propre (<h3>, <p>, <ul>, <li>, <strong>).
+
+DONNÉES SOUMISES PAR LE VENDEUR :
 - Titre Vendeur : "${rawName}"
 - Description Vendeur : "${rawDesc}"
 - Prix Proposé : ${sellerPrice} FCFA
-- Catégorie Initiale : "${collectionName}" (ID: ${collectionId})
-- Photos fournies : ${assetsCount}`;
+- Catégorie Initiale : "${collectionName || 'Non classée'}"
+- Photos fournies : ${assetsCount}
+- Variantes déclarées par le vendeur :
+${sellerVariantsSummary}`;
 
       const content: Array<any> = [
         { type: 'text', text: promptInstructions },
@@ -318,18 +329,32 @@ DONNÉES DU PRODUIT VENDEUR :
 
       if (llmResult.object) {
         const enriched = llmResult.object;
-        
+        const safeCollectionId = enriched.collectionId && String(enriched.collectionId) !== '1'
+          ? String(enriched.collectionId)
+          : collectionId;
+        const safeCollectionIds = (enriched.collectionIds || []).filter((cid: string) => String(cid) !== '1');
+        if (safeCollectionId && !safeCollectionIds.includes(safeCollectionId)) {
+          safeCollectionIds.unshift(safeCollectionId);
+        }
+
         proposedOfficialProduct = {
           ...proposedOfficialProduct,
           ...enriched,
           name: (enriched.name && enriched.name.trim().length >= 6) ? enriched.name.trim() : proposedOfficialProduct.name,
-          categoryName: enriched.categoryName || collectionName,
-          collectionId: enriched.collectionId || collectionId,
+          categoryName: enriched.categoryName && enriched.categoryName !== '__root_collection__' ? enriched.categoryName : collectionName,
+          collectionId: safeCollectionId,
+          collectionIds: safeCollectionIds,
           description: enriched.description || defaultDescriptionHtml,
         };
       }
     } catch (e: any) {
-      console.warn('[ProductApprovalWorkflow] LLM analysis fallback to heuristic:', e.message);
+      const msg = String(e?.message || e || 'Erreur inconnue');
+      const isNoCredits = /quota|credit|insufficient|billing|429|402|resource_exhausted|rate.?limit|exceeded/i.test(msg);
+      aiStatus = isNoCredits ? 'NO_CREDITS' : 'ERROR';
+      aiErrorMessage = isNoCredits
+        ? 'Crédits ou quota IA épuisés. Les champs affichés sont uniquement les données de base du vendeur.'
+        : `Le moteur IA n'a pas pu répondre (${msg.slice(0, 140)}). Vérifiez la configuration IA.`;
+      console.warn('[ProductApprovalWorkflow] LLM analysis failed:', aiStatus, msg);
     }
 
     // 4.c Contradiction & Visual Anomaly Detection Engine
@@ -450,79 +475,34 @@ DONNÉES DU PRODUIT VENDEUR :
       proposedOfficialProduct.suggestedOfficialImages = finalImages;
     }
 
-    // 4.e Build Complete Hypotheses (Visual Truth, Seller Claim, Raw)
-    const proposalA: ProposedOfficialProduct = {
-      ...proposedOfficialProduct,
-      truthScore: detectedContradictions.length > 0 ? 90 : proposedOfficialProduct.truthScore,
-      truthRationale: detectedContradictions.length > 0 
-        ? `Fiche officielle corrigée selon la réalité visuelle constatée (${visualBrand} ${visualModel}).`
-        : proposedOfficialProduct.truthRationale,
+    // 4.e Duplicate detection AFTER LLM visual/model identification
+    const searchQueryForDuplicates = `${visualBrand} ${visualModel}`.trim() || rawName;
+    const duplicatesResult = await this.toolRegistry.execute(
+      'findPotentialDuplicates',
+      {
+        query: searchQueryForDuplicates.length >= 3 ? searchQueryForDuplicates : rawName,
+        brand: visualBrand || brandGuess,
+        excludeId: productId,
+      },
+      context
+    ).catch(() => ({ duplicates: [] }));
+
+    const matches: any[] = duplicatesResult?.duplicates || [];
+    const topMatch = matches.length > 0 ? matches[0] : null;
+
+    const duplicateMatch: DuplicateMatchInfo = {
+      found: !!topMatch && topMatch.similarityScore >= 0.45,
+      confidence: topMatch ? Math.min(topMatch.similarityScore + 0.1, 0.98) : 0,
+      targetProductId: topMatch?.id,
+      targetProductName: topMatch?.name,
+      targetProductImage: topMatch?.featuredAssetPreview ? this.resolveAssetUrl(topMatch.featuredAssetPreview) : undefined,
+      targetProductCollections: topMatch?.collections || [],
+      targetProductVariantsCount: topMatch?.variantsCount || 0,
+      similarityScore: topMatch?.similarityScore,
+      reason: topMatch
+        ? `Fiche officielle similaire trouvée : #${topMatch.id} "${topMatch.name}".`
+        : 'Aucun produit similaire détecté dans le catalogue officiel.'
     };
-
-    hypotheses.push({
-      id: 'VISUAL_TRUTH',
-      label: `🖼️ Vérité Visuelle & IA (${proposedOfficialProduct.name})`,
-      description: `Titre riche et complet normalisé par l'IA d'après l'inspection des photos.`,
-      confidence: 0.90,
-      product: proposalA,
-    });
-
-    const sellerClaimName = rawName.length > 5 ? rawName : `${brandGuess} ${modelGuess}`.trim();
-    const proposalB: ProposedOfficialProduct = {
-      ...proposedOfficialProduct,
-      name: sellerClaimName,
-      brand: brandGuess,
-      model: modelGuess,
-      shortDescription: `${sellerClaimName} original avec garantie vendeur sur Ahizan Bénin.`,
-      description: rawDesc ? `<p>${rawDesc}</p>\n${defaultDescriptionHtml}` : defaultDescriptionHtml,
-      seoTitle: `${sellerClaimName} au meilleur prix | Ahizan Bénin`,
-      seoDescription: `Commandez votre ${sellerClaimName} en ligne sur Ahizan. Livraison rapide à Cotonou et partout au Bénin.`,
-      truthScore: 80,
-      truthLevel: 'MEDIUM',
-      truthRationale: `Fiche officielle générée en priorisant la déclaration textuelle du vendeur.`,
-    };
-
-    hypotheses.push({
-      id: 'SELLER_CLAIM',
-      label: `📱 Déclaration Vendeur (${sellerClaimName.slice(0, 30)}${sellerClaimName.length > 30 ? '...' : ''})`,
-      description: `Fiche officielle générée en priorisant le titre et la description déclarés par le vendeur.`,
-      confidence: 0.80,
-      product: proposalB,
-    });
-
-    const proposalC: ProposedOfficialProduct = {
-      ...proposedOfficialProduct,
-      name: rawName,
-      brand: brandGuess,
-      model: modelGuess,
-      description: rawDesc ? `<p>${rawDesc}</p>` : defaultDescriptionHtml,
-      truthScore: 70,
-      truthLevel: 'MEDIUM',
-      truthRationale: `Données brutes telles que soumises par le vendeur.`,
-    };
-
-    hypotheses.push({
-      id: 'RAW',
-      label: `📝 Données Brutes ("${rawName.slice(0, 24)}${rawName.length > 24 ? '...' : ''}")`,
-      description: `Conserve les informations brutes fournies par le vendeur sans retouche.`,
-      confidence: 0.70,
-      product: proposalC,
-    });
-
-    const proposalsMap: Record<string, ProposedOfficialProduct> = {
-      VISUAL_TRUTH: proposalA,
-      SELLER_CLAIM: proposalB,
-      RAW: proposalC,
-    };
-
-    // Handle forcedMode selection if requested
-    if (options?.forcedMode === 'SELLER_CLAIM') {
-      proposedOfficialProduct = proposalB;
-    } else if ((options?.forcedMode as any) === 'RAW' || (options?.forcedMode as any) === 'RAW_SUBMISSION') {
-      proposedOfficialProduct = proposalC;
-    } else if (options?.forcedMode === 'VISUAL_TRUTH') {
-      proposedOfficialProduct = proposalA;
-    }
 
     // 5. Decision recommendation & confidence
     let recommendation: 'APPROVE_OFFICIAL' | 'REGRAFT_EXISTING' | 'REQUEST_INFORMATION' | 'REJECT';
@@ -532,40 +512,41 @@ DONNÉES DU PRODUIT VENDEUR :
     if (!proposedOfficialProduct.isValidSubmission || proposedOfficialProduct.rejectionCategory === 'NONSENSE_SPAM') {
       recommendation = 'REJECT';
       confidence = 0.98;
-      decisionRationale = `Soumission classée invalide / spam (${proposedOfficialProduct.truthRationale}). Action recommandée : Rejeter avec le message automatique au vendeur.`;
-    } else if (duplicateMatch.found && (duplicateMatch.similarityScore || 0) >= 0.7) {
+      decisionRationale = `Soumission invalide / spam (${proposedOfficialProduct.truthRationale}).`;
+    } else if (duplicateMatch.found && (duplicateMatch.similarityScore || 0) >= 0.65) {
       recommendation = 'REGRAFT_EXISTING';
       confidence = 0.92;
-      decisionRationale = `Ce produit correspond à la fiche officielle existante #${topMatch.id} (${topMatch.name}). Recommandation : Re-greffer l'offre vendeur.`;
+      decisionRationale = `Ce produit existe déjà (#${topMatch.id} ${topMatch.name}). Recommandation : re-greffer l'offre vendeur.`;
     } else if (detectedContradictions.length > 0) {
       recommendation = 'REQUEST_INFORMATION';
       confidence = 0.85;
-      decisionRationale = `Des contradictions ont été détectées entre les visuels et le texte (${detectedContradictions.map(c => c.field).join(', ')}). Veuillez choisir l'hypothèse appropriée avant validation.`;
+      decisionRationale = `Contradiction détectée entre le texte vendeur et la photo (${detectedContradictions.map(c => c.field).join(', ')}).`;
     } else if (qualityScore.canPublish && proposedOfficialProduct.truthScore >= 60) {
       recommendation = 'APPROVE_OFFICIAL';
       confidence = Math.min(0.95, Math.max(0.70, proposedOfficialProduct.truthScore / 100));
-      decisionRationale = `Le produit est authentique et prêt pour le catalogue officiel (Score Qualité: ${qualityScore.score}/100, Taux de vérité: ${proposedOfficialProduct.truthScore}%).`;
+      decisionRationale = `Le produit est prêt pour le catalogue officiel.`;
     } else {
       recommendation = 'REQUEST_INFORMATION';
       confidence = 0.80;
-      decisionRationale = `Le produit présente des données incomplètes ou un taux de vérité incertain (${proposedOfficialProduct.truthScore}%).`;
+      decisionRationale = `Données incomplètes à vérifier avant publication.`;
     }
 
     return {
       productId,
+      aiStatus,
+      aiErrorMessage,
       recommendation,
       confidence,
       decisionRationale,
       duplicateMatch,
+      sellerVariants,
       proposedOfficialProduct,
-      proposals: proposalsMap,
       detectedContradictions: detectedContradictions.length > 0 ? detectedContradictions : undefined,
-      hypotheses: hypotheses.length > 0 ? hypotheses : undefined,
       qualityScore,
       usedDataSources: [
         'Vendure Product Entity #' + productId,
         'Ahizan searchOfficialProducts Index',
-        'Google Gemini 2.5 Flash Multimodal Engine',
+        'Ahizan GlobalOptionGroups',
       ]
     };
   }

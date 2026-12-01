@@ -2239,6 +2239,16 @@ export class VendorShopResolver {
         const adminCtx = await this.vendorService.getSuperAdminContext(ctx);
         const vendorIdStr = vendor.id.toString();
 
+        // Check product approvalStatus and owner
+        const prodRows = await this.connection.rawConnection.query(`
+            SELECT id, "customFieldsVendorid", "customFieldsApprovalstatus"
+            FROM product
+            WHERE id = $1
+        `, [id]);
+        const prod = prodRows?.[0];
+        const isDraft = prod && prod.customFieldsApprovalstatus === 'draft';
+        const isVendorOwner = prod && (String(prod.customFieldsVendorid) === vendorIdStr || !prod.customFieldsVendorid);
+
         // 1. Delete all seller offers of this vendor for variants of this product
         await this.connection.rawConnection.query(`
             DELETE FROM seller_offer 
@@ -2259,14 +2269,33 @@ export class VendorShopResolver {
             await this.channelService.removeFromChannels(adminCtx, Product, id, [vendor.channelId]).catch(() => null);
         }
 
-        // 3. Clear direct vendor ownership on the product if set to this vendor so it stays in central Ahizan catalog
-        await this.connection.rawConnection.query(`
-            UPDATE product 
-            SET "customFieldsVendorid" = NULL 
-            WHERE id = $1 AND "customFieldsVendorid" = $2
-        `, [id, vendorIdStr]).catch(() => null);
+        // 3. If this is a draft product (never approved/published) or owned by this vendor:
+        // Mark product and its variants as deleted so it disappears immediately from vendor catalog
+        if (isDraft && isVendorOwner) {
+            await this.connection.rawConnection.query(`
+                UPDATE product_variant SET "deletedAt" = NOW() WHERE "productId" = $1
+            `, [id]).catch(() => null);
+            await this.connection.rawConnection.query(`
+                UPDATE product SET "deletedAt" = NOW(), enabled = false WHERE id = $1
+            `, [id]).catch(() => null);
+        } else {
+            // Clear direct vendor ownership on the product if set to this vendor so it stays in central Ahizan catalog
+            await this.connection.rawConnection.query(`
+                UPDATE product 
+                SET "customFieldsVendorid" = NULL 
+                WHERE id = $1 AND "customFieldsVendorid" = $2
+            `, [id, vendorIdStr]).catch(() => null);
+        }
 
-        return { result: 'DELETED', message: 'Vos offres et déclinaisons pour ce produit ont été retirées avec succès' };
+        // Invalidate in-memory cache so vendor product list updates instantly
+        this.vendorService.invalidateVendorProductsCache(vendorIdStr);
+
+        return { 
+            result: 'DELETED', 
+            message: isDraft 
+                ? 'Brouillon supprimé avec succès' 
+                : 'Vos offres et déclinaisons pour ce produit ont été retirées avec succès' 
+        };
     }
 
     /**

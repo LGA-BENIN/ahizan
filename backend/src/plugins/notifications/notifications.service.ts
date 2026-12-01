@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { TransactionalConnection, RequestContext, User } from '@vendure/core';
-import { Subject, Observable } from 'rxjs';
-import { finalize } from 'rxjs/operators';
+import { Subject, Observable, interval, merge, of } from 'rxjs';
+import { finalize, map } from 'rxjs/operators';
 import { Like, In } from 'typeorm';
 import { NotificationLog } from './entities/notification-log.entity';
 import { PushSubscription } from './entities/push-subscription.entity';
@@ -52,7 +52,14 @@ export class NotificationsService {
         const subject = new Subject<any>();
         subjects.add(subject);
 
-        return subject.asObservable().pipe(
+        // Immediate connection confirmation + 25-second keepalive heartbeat
+        // This permanently prevents Nginx proxy_read_timeout (504/502) and mobile TCP socket drop
+        const initial$ = of({ data: { type: 'CONNECTED', timestamp: Date.now() } });
+        const heartbeat$ = interval(25000).pipe(
+            map(() => ({ data: { type: 'HEARTBEAT', timestamp: Date.now() } }))
+        );
+
+        return merge(initial$, heartbeat$, subject.asObservable()).pipe(
             finalize(() => {
                 subjects.delete(subject);
                 if (subjects.size === 0) {

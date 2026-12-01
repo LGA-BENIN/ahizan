@@ -310,7 +310,7 @@ export default function CreateProductForm({
         enabled: true,
         onPromotion: initialVariants[0]?.onPromotion || false,
         promotionalPrice: initialVariants[0]?.promotionalPrice || 0,
-        deliveryTimeValue: 2,
+        deliveryTimeValue: '2',
         deliveryTimeUnit: 'h',
         condition: 'NEW',
     });
@@ -357,6 +357,7 @@ export default function CreateProductForm({
     const [bulkPriceInput, setBulkPriceInput] = useState<string>('');
     const [bulkStockInput, setBulkStockInput] = useState<string>('');
     const [showBulkPriceModal, setShowBulkPriceModal] = useState<boolean>(false);
+    const [showBulkStockModal, setShowBulkStockModal] = useState<boolean>(false);
     const [showAllLiveSuggestions, setShowAllLiveSuggestions] = useState<boolean>(false);
 
     // Flattened catalog live suggestions for horizontal carousel
@@ -482,13 +483,14 @@ export default function CreateProductForm({
     };
 
     const handleBulkApplyStock = (stockVal: number) => {
-        if (stockVal < minStock) {
+        if (isNaN(stockVal) || stockVal < minStock) {
             toast.error(`Le stock doit être d'au moins ${minStock}.`);
             return;
         }
         setVariants((prev: VariantRow[]) => prev.map((v: VariantRow) => selectedVariantIds.has(v.id) ? { ...v, stock: stockVal } : v));
         toast.success(`Stock de ${stockVal} appliqué à ${selectedVariantIds.size} déclinaison(s).`);
         setBulkStockInput('');
+        setShowBulkStockModal(false);
     };
 
     const handleBulkDelete = () => {
@@ -840,6 +842,17 @@ export default function CreateProductForm({
                 toast.error("Veuillez sélectionner au moins une catégorie.");
                 return;
             }
+            // Check deliveryTimeValue in advanced options
+            const deliveryVal = formData.deliveryTimeValue !== undefined && formData.deliveryTimeValue !== null ? String(formData.deliveryTimeValue).trim() : '';
+            if (!deliveryVal || isNaN(Number(deliveryVal)) || Number(deliveryVal) < 1) {
+                setShowAdvancedOptions(true);
+                toast.error("Veuillez renseigner un délai d'expédition valide (minimum 1).");
+                setTimeout(() => {
+                    const el = document.getElementById('field-delivery-time');
+                    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                }, 100);
+                return;
+            }
             if (!hasMultipleVariants) {
                 setActiveVariantTab('active');
             }
@@ -969,6 +982,19 @@ export default function CreateProductForm({
 
     // Final Submission to Super Admin for approval with Precise Declination Error Reporting
     const handleSubmit = async () => {
+        // Check deliveryTimeValue in advanced options
+        const deliveryVal = formData.deliveryTimeValue !== undefined && formData.deliveryTimeValue !== null ? String(formData.deliveryTimeValue).trim() : '';
+        if (!deliveryVal || isNaN(Number(deliveryVal)) || Number(deliveryVal) < 1) {
+            setShowAdvancedOptions(true);
+            setCurrentStep(2);
+            toast.error("Veuillez renseigner un délai d'expédition valide (minimum 1).");
+            setTimeout(() => {
+                const el = document.getElementById('field-delivery-time');
+                if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }, 100);
+            return;
+        }
+
         // Validate that at least one photo exists for the product before submitting
         const hasAnyImage = assets.length > 0 || !!featuredAssetId || variants.some(v => !!v.featuredAssetId || (v.assets && v.assets.length > 0));
         if (!hasAnyImage) {
@@ -1607,14 +1633,16 @@ export default function CreateProductForm({
                                         <option value="USED">Occasion</option>
                                     </select>
                                 </div>
-                                <div>
+                                <div id="field-delivery-time">
                                     <Label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Délai d'expédition</Label>
                                     <div className="flex gap-1 mt-1">
                                         <Input
                                             type="number"
+                                            min={1}
+                                            placeholder="Ex: 2"
                                             value={formData.deliveryTimeValue}
-                                            onChange={(e) => setFormData(prev => ({ ...prev, deliveryTimeValue: parseInt(e.target.value) || 1 }))}
-                                            className="h-9 w-16 text-xs rounded-lg"
+                                            onChange={(e) => setFormData(prev => ({ ...prev, deliveryTimeValue: e.target.value }))}
+                                            className="h-9 w-16 text-xs rounded-lg font-bold"
                                         />
                                         <select
                                             value={formData.deliveryTimeUnit}
@@ -1817,6 +1845,16 @@ export default function CreateProductForm({
                                             className="h-8 px-3 text-xs font-bold rounded-lg cursor-pointer"
                                         >
                                             Prix groupé
+                                        </Button>
+
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="outline"
+                                            onClick={() => setShowBulkStockModal(true)}
+                                            className="h-8 px-3 text-xs font-bold rounded-lg cursor-pointer"
+                                        >
+                                            Stock groupé
                                         </Button>
 
                                         {variants.length > selectedVariantIds.size && (
@@ -2338,6 +2376,55 @@ export default function CreateProductForm({
                                 type="button"
                                 size="sm"
                                 onClick={() => handleBulkApplyPrice(Number(bulkPriceInput))}
+                                className="rounded-xl text-xs font-black bg-primary text-white hover:bg-primary/90 cursor-pointer"
+                            >
+                                Appliquer
+                            </Button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Bulk Stock Modal */}
+            {showBulkStockModal && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-200">
+                    <div className="bg-card w-full max-w-sm p-5 rounded-2xl border border-border shadow-xl space-y-4 animate-in zoom-in-95">
+                        <div className="flex items-center justify-between">
+                            <h4 className="text-sm font-bold text-foreground">Appliquer un stock groupé</h4>
+                            <button
+                                type="button"
+                                onClick={() => setShowBulkStockModal(false)}
+                                className="text-muted-foreground hover:text-foreground cursor-pointer"
+                            >
+                                <X className="w-4 h-4" />
+                            </button>
+                        </div>
+                        <p className="text-xs text-muted-foreground">
+                            Indiquez la quantité en stock (min. {minStock}) à appliquer aux {selectedVariantIds.size} déclinaison(s) sélectionnée(s) :
+                        </p>
+                        <Input
+                            type="number"
+                            min={minStock}
+                            placeholder={`Ex: ${Math.max(10, minStock)}`}
+                            value={bulkStockInput}
+                            onChange={(e) => setBulkStockInput(e.target.value)}
+                            className="h-10 text-sm font-bold rounded-xl"
+                            autoFocus
+                        />
+                        <div className="flex items-center justify-end gap-2 pt-2 border-t border-border">
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={() => setShowBulkStockModal(false)}
+                                className="rounded-xl text-xs font-bold cursor-pointer"
+                            >
+                                Annuler
+                            </Button>
+                            <Button
+                                type="button"
+                                size="sm"
+                                onClick={() => handleBulkApplyStock(Number(bulkStockInput))}
                                 className="rounded-xl text-xs font-black bg-primary text-white hover:bg-primary/90 cursor-pointer"
                             >
                                 Appliquer

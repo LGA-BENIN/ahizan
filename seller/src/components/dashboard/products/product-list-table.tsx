@@ -277,6 +277,8 @@ export default function ProductListTable({ initialProducts, collectionTree }: Pr
                                     const variant = product.variants?.[0];
                                     const isPublished = product.enabled !== false;
                                     const stockInfo = getStockIndicator(product);
+                                    const status = product.customFields?.approvalStatus || 'pending';
+                                    const isDraft = status === 'draft';
 
                                     return (
                                         <React.Fragment key={product.id}>
@@ -456,7 +458,7 @@ export default function ProductListTable({ initialProducts, collectionTree }: Pr
                                                                 </button>
                                                             </Link>
                                                         )}
-                                                        <DeleteProductDialog productId={product.id} productName={product.name} />
+                                                        <DeleteProductDialog productId={product.id} productName={product.name} isDraft={isDraft} />
                                                     </div>
                                                 </td>
 

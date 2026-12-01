@@ -48,6 +48,19 @@ export interface TechnicalSpec {
 export interface OptionGroupSuggestion {
   name: string;
   values: string[];
+  existingGroupId?: string;
+  isNewGroup?: boolean;
+  newValues?: string[];
+}
+
+export interface SellerVariantSummary {
+  id: string;
+  name: string;
+  sku?: string;
+  price: number;
+  stockOnHand: number;
+  imageUrl?: string;
+  options?: Array<{ groupName: string; value: string }>;
 }
 
 export interface VariantSuggestion {
@@ -81,6 +94,7 @@ export interface ProposedOfficialProduct {
   seoDescription: string;
   categoryName?: string;
   collectionId?: string;
+  collectionIds?: string[];
   visualOcrInsights?: VisualOcrInsights;
   truthScore: number;
   truthLevel: 'HIGH' | 'MEDIUM' | 'LOW' | 'SUSPICIOUS';
@@ -109,17 +123,23 @@ export interface HypothesisProposal {
 
 export interface ProductApprovalAnalysis {
   productId: string;
+  aiStatus?: 'OK' | 'NO_CREDITS' | 'ERROR';
+  aiErrorMessage?: string;
   recommendation: 'APPROVE_OFFICIAL' | 'REGRAFT_EXISTING' | 'REQUEST_INFORMATION' | 'REJECT';
   confidence: number;
   decisionRationale: string;
   detectedContradictions?: DetectedContradiction[];
   hypotheses?: HypothesisProposal[];
   proposals?: Record<string, ProposedOfficialProduct>;
+  sellerVariants?: SellerVariantSummary[];
   duplicateMatch: {
     found: boolean;
     confidence: number;
     targetProductId?: string;
     targetProductName?: string;
+    targetProductImage?: string;
+    targetProductCollections?: string[];
+    targetProductVariantsCount?: number;
     similarityScore?: number;
     reason?: string;
   };

@@ -63,6 +63,7 @@ export function DenseProductCard({
     const themeSettings = useThemeSettings();
     const [isLiked, setIsLiked] = useState(false);
     const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
+    const [imgFailed, setImgFailed] = useState(false);
     const [isPending, startTransition] = useTransition();
 
     // Fetch initial like status on mount
@@ -206,22 +207,27 @@ export function DenseProductCard({
             >
                 {/* Image */}
                 <div className={`${aspectClass} relative bg-slate-50 dark:bg-slate-900/50 overflow-hidden`}>
-                    {imageUrl ? (
-                        <img
-                            src={getAssetUrl(imageUrl)}
-                            alt={displayName}
-                            className="w-full h-full object-contain p-2 group-hover:scale-105 transition-transform duration-300"
-                            loading="lazy"
-                            decoding="async"
-                        />
-                    ) : (
-                        <div className="w-full h-full flex flex-col items-center justify-center bg-slate-50 dark:bg-slate-850 text-slate-400 p-2">
-                            <ShoppingBag className="w-6 h-6 text-slate-300 dark:text-slate-600 stroke-[1.25] mb-1" />
-                            <span className="text-[9px] font-medium text-slate-400 line-clamp-1 text-center">
-                                {displayName}
-                            </span>
-                        </div>
-                    )}
+                    {(() => {
+                        const defaultImg = themeSettings?.defaultProductImage ? getAssetUrl(themeSettings.defaultProductImage) : null;
+                        const effectiveSrc = !imgFailed ? (imageUrl ? getAssetUrl(imageUrl) : defaultImg) : null;
+                        return effectiveSrc ? (
+                            <img
+                                src={effectiveSrc}
+                                alt={displayName}
+                                className="w-full h-full object-contain p-2 group-hover:scale-105 transition-transform duration-300"
+                                loading="lazy"
+                                decoding="async"
+                                onError={() => setImgFailed(true)}
+                            />
+                        ) : (
+                            <div className="w-full h-full flex flex-col items-center justify-center bg-slate-50 dark:bg-slate-850 text-slate-400 p-2">
+                                <ShoppingBag className="w-6 h-6 text-slate-300 dark:text-slate-600 stroke-[1.25] mb-1" />
+                                <span className="text-[9px] font-medium text-slate-400 line-clamp-1 text-center">
+                                    {displayName}
+                                </span>
+                            </div>
+                        );
+                    })()}
     
                     {/* Discount badge overlay */}
                     {showDiscountBadge && discountPercent && discountPercent > 0 && (

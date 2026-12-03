@@ -37,6 +37,7 @@ export function MasterProductCard({ item, config }: MasterProductCardProps) {
     const themeSettings = useThemeSettings();
     const [isLiked, setIsLiked] = useState(false);
     const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
+    const [imgFailed, setImgFailed] = useState(false);
     const [isPending, startTransition] = useTransition();
 
     const winningOffer = item.winningOffer;
@@ -125,7 +126,9 @@ export function MasterProductCard({ item, config }: MasterProductCardProps) {
     const displayImageUrl = (resolvedUrl && !resolvedUrl.includes('whatsapp-image')) 
         ? resolvedUrl 
         : null;
-    const isDisplayGif = isGif(displayImageUrl);
+    const defaultProductImage = themeSettings?.defaultProductImage ? getAssetUrl(themeSettings.defaultProductImage) : null;
+    const finalImageUrl = !imgFailed ? (displayImageUrl || defaultProductImage) : null;
+    const isDisplayGif = isGif(finalImageUrl);
 
     // PDP URL with variant and seller query parameters
     const queryParams = new URLSearchParams();
@@ -261,14 +264,15 @@ export function MasterProductCard({ item, config }: MasterProductCardProps) {
                     }}
                 >
                     <Link href={productDetailHref} prefetch={false} className="block w-full h-full">
-                        {displayImageUrl ? (
+                        {finalImageUrl ? (
                             <Image
-                                src={displayImageUrl}
+                                src={finalImageUrl}
                                 alt={displayTitle}
                                 fill
                                 sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 25vw"
                                 className="object-cover group-hover/card:scale-105 transition-transform duration-500"
                                 unoptimized={isDisplayGif}
+                                onError={() => setImgFailed(true)}
                             />
                         ) : (
                             <div className="w-full h-full flex flex-col items-center justify-center bg-slate-50 dark:bg-slate-850 text-slate-400 p-2 sm:p-4 transition-colors">

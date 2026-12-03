@@ -220,6 +220,7 @@ export class ProductApprovalWorkflow {
     const detectedContradictions: any[] = [];
     let aiStatus: 'OK' | 'NO_CREDITS' | 'ERROR' = 'OK';
     let aiErrorMessage: string | undefined;
+    let preCandidates: any[] = [];
 
     // 4.b LLM Multimodal Analysis & Structured Generation
     try {
@@ -244,17 +245,47 @@ export class ProductApprovalWorkflow {
         }
       }
 
-      // Récupération des collections existantes et des Option Groups globaux sur la plateforme
+      // Récupération des collections existantes, des Option Groups globaux et des candidats officiels proches
       let availableCollections: Array<{ id: string; name: string; parent?: { id: string; name: string } }> = [];
       let globalOptionGroups: Array<{ id: string; code: string; name: string; options: Array<{ id: string; code: string; name: string }> }> = [];
       try {
-        const [colsRes, ogRes] = await Promise.all([
+        const [colsRes, ogRes, candRes] = await Promise.all([
           this.toolRegistry.execute('listCollections', { take: 200 }, context).catch(() => []),
           this.toolRegistry.execute('getGlobalOptionGroups', {}, context).catch(() => []),
+          this.toolRegistry.execute('findPotentialDuplicates', { query: rawName, brand: brandGuess, excludeId: productId }, context).catch(() => ({ duplicates: [] })),
         ]);
         if (Array.isArray(colsRes)) availableCollections = colsRes;
         if (Array.isArray(ogRes)) globalOptionGroups = ogRes;
+        preCandidates = (candRes?.duplicates || []).slice(0, 6);
       } catch {}
+
+      const labeledCandidateImageParts: Array<{ type: 'text'; text: string } | { type: 'image'; image: Buffer }> = [];
+      for (const cand of preCandidates.slice(0, 3)) {
+        if (cand.featuredAssetPreview) {
+          const candUrl = this.resolveInternalAssetUrl(cand.featuredAssetPreview);
+          if (candUrl.startsWith('http://') || candUrl.startsWith('https://')) {
+            try {
+              const r = await fetch(candUrl, { signal: AbortSignal.timeout(2500) });
+              if (r.ok) {
+                labeledCandidateImageParts.push({
+                  type: 'text',
+                  text: `PHOTO DU CANDIDAT EXISTANT [ProdID: "${cand.id}"] ("${cand.name}") :`,
+                });
+                labeledCandidateImageParts.push({ type: 'image', image: Buffer.from(await r.arrayBuffer()) });
+              }
+            } catch {}
+          }
+        }
+      }
+
+      const candidatesSummary = preCandidates.length > 0
+        ? preCandidates.map((c: any) => {
+            const varsTxt = (c.variants || []).map((v: any) =>
+              `[VarID:${v.id}] "${v.name}" (${(v.options || []).map((o: any) => `${o.groupName}=${o.value}`).join(', ') || 'standard'})`
+            ).join(' | ');
+            return `- [ProdID: "${c.id}"] "${c.name}" | Variantes existantes: ${varsTxt || 'aucune'}`;
+          }).join('\n')
+        : 'Aucun candidat proche trouvé par mots-clés';
 
       const collectionsSummary = availableCollections
         .map(c => {
@@ -300,6 +331,15 @@ ${optionGroupsSummary || 'Aucun groupe existant'}
 
 5. DESCRIPTION HTML ('description') & DESCRIPTION COURTE ('shortDescription') :
    - Rédige une description claire et structurée en HTML propre (<h3>, <p>, <ul>, <li>, <strong>).
+   - Rédige une 'shortDescription' optimisée SEO (120-160 caractères).
+
+6. DÉTECTION DE PRODUIT EXISTANT OU NOUVELLE VARIANTE ('matchedExistingProductId', 'matchRelationType', 'matchedTargetVariantId', 'suggestedNewVariantOptions') :
+   - Voici les fiches officielles existantes potentiellement proches (et leurs variantes) :
+${candidatesSummary}
+   - Compare le produit vendeur (titre ET photo) avec ces fiches :
+     * 'EXACT_VARIANT' : même produit ET même déclinaison qu'une variante existante (renseigne 'matchedExistingProductId' et 'matchedTargetVariantId').
+     * 'NEW_VARIANT' : même modèle/fiche de base (ex: même modèle de sandales ou téléphone), mais une nouvelle déclinaison (ex: autre couleur/pointure/capacité). Renseigne 'matchedExistingProductId' et 'suggestedNewVariantOptions' (ex: [{"groupName":"Couleur","valueName":"Noir"}]).
+     * 'NONE' : produit différent, nouvelle fiche à créer.
 
 DONNÉES SOUMISES PAR LE VENDEUR :
 - Titre Vendeur : "${rawName}"
@@ -312,12 +352,14 @@ ${sellerVariantsSummary}`;
 
       const content: Array<any> = [
         { type: 'text', text: promptInstructions },
-        ...imageParts
+        ...(imageParts.length > 0 ? [{ type: 'text', text: 'PHOTOS DU PRODUIT SOUMIS PAR LE VENDEUR :' }, ...imageParts] : []),
+        ...labeledCandidateImageParts,
       ];
 
       const llmResult = await generateObject({
         model,
         schema: proposedOfficialProductSchema,
+        temperature: 0,
         abortSignal: AbortSignal.timeout(45000),
         messages: [
           {
@@ -475,7 +517,7 @@ ${sellerVariantsSummary}`;
       proposedOfficialProduct.suggestedOfficialImages = finalImages;
     }
 
-    // 4.e Duplicate detection AFTER LLM visual/model identification
+    // 4.e Duplicate / New-Variant detection (combining LLM visual+semantic match and searchOfficialProducts)
     const searchQueryForDuplicates = `${visualBrand} ${visualModel}`.trim() || rawName;
     const duplicatesResult = await this.toolRegistry.execute(
       'findPotentialDuplicates',
@@ -488,20 +530,41 @@ ${sellerVariantsSummary}`;
     ).catch(() => ({ duplicates: [] }));
 
     const matches: any[] = duplicatesResult?.duplicates || [];
-    const topMatch = matches.length > 0 ? matches[0] : null;
+    const allKnownCandidates = [...preCandidates, ...matches];
+    const llmMatchedId = proposedOfficialProduct.matchedExistingProductId;
+    const llmRelation = proposedOfficialProduct.matchRelationType;
+    const llmMatchedObj = llmMatchedId
+      ? allKnownCandidates.find((m: any) => String(m.id) === String(llmMatchedId))
+      : null;
+
+    const topMatch = llmMatchedObj || (matches.length > 0 ? matches[0] : null);
+    const hasLlmMatch = Boolean(llmMatchedId && llmRelation && llmRelation !== 'NONE' && llmMatchedObj);
+    const hasTextMatch = aiStatus !== 'OK'
+      ? Boolean(topMatch && topMatch.similarityScore >= 0.45)
+      : Boolean(llmRelation !== 'NONE' && topMatch && topMatch.similarityScore >= 0.75);
+    const isMatched = hasLlmMatch || hasTextMatch;
+
+    const matchType: 'EXACT_VARIANT' | 'NEW_VARIANT' | 'NONE' = !isMatched
+      ? 'NONE'
+      : (llmRelation === 'NEW_VARIANT' || llmRelation === 'EXACT_VARIANT' ? llmRelation : 'EXACT_VARIANT');
 
     const duplicateMatch: DuplicateMatchInfo = {
-      found: !!topMatch && topMatch.similarityScore >= 0.45,
-      confidence: topMatch ? Math.min(topMatch.similarityScore + 0.1, 0.98) : 0,
+      found: isMatched,
+      matchType,
+      confidence: hasLlmMatch ? 0.90 : (topMatch ? Math.min(topMatch.similarityScore + 0.1, 0.98) : 0),
       targetProductId: topMatch?.id,
       targetProductName: topMatch?.name,
       targetProductImage: topMatch?.featuredAssetPreview ? this.resolveAssetUrl(topMatch.featuredAssetPreview) : undefined,
       targetProductCollections: topMatch?.collections || [],
       targetProductVariantsCount: topMatch?.variantsCount || 0,
+      targetVariantId: proposedOfficialProduct.matchedTargetVariantId,
+      suggestedNewVariantOptions: proposedOfficialProduct.suggestedNewVariantOptions,
       similarityScore: topMatch?.similarityScore,
-      reason: topMatch
-        ? `Fiche officielle similaire trouvée : #${topMatch.id} "${topMatch.name}".`
-        : 'Aucun produit similaire détecté dans le catalogue officiel.'
+      reason: !isMatched
+        ? 'Aucun produit similaire détecté dans le catalogue officiel.'
+        : matchType === 'NEW_VARIANT'
+          ? `Même produit que #${topMatch.id} "${topMatch.name}" — nouvelle variante proposée.`
+          : `Doublon potentiel avec la fiche officielle #${topMatch.id} "${topMatch.name}".`
     };
 
     // 5. Decision recommendation & confidence

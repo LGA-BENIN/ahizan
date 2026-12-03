@@ -165,8 +165,10 @@ export default function CategoryCheckboxTree({
 
     const collapseAll = () => setExpandedIds({});
 
-    const renderNode = (node: CollectionNode, depth = 0) => {
-        if (searchQuery && !matchesSearch(node, searchQuery)) return null;
+    const renderNode = (node: CollectionNode, depth = 0, ancestorMatched = false) => {
+        const normalizedQuery = searchQuery.trim().toLowerCase();
+        const selfMatches = !normalizedQuery || node.name.toLowerCase().includes(normalizedQuery);
+        if (normalizedQuery && !ancestorMatched && !matchesSearch(node, normalizedQuery)) return null;
 
         const hasChildren = node.children && node.children.length > 0;
         const isExpanded = !!expandedIds[node.id];
@@ -209,7 +211,7 @@ export default function CategoryCheckboxTree({
                 </div>
                 {hasChildren && isExpanded && (
                     <div className="mt-0.5 border-l border-border/50 ml-5 pl-1 transition-all duration-300">
-                        {node.children!.map((child) => renderNode(child, depth + 1))}
+                        {node.children!.map((child) => renderNode(child, depth + 1, ancestorMatched || selfMatches))}
                     </div>
                 )}
             </div>

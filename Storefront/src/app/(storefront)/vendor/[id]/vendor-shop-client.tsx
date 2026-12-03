@@ -196,8 +196,9 @@ export function VendorShopClient({ vendor }: VendorShopClientProps) {
                     createdAt: product.createdAt,
                     collections: product.collections,
                     featuredAsset,
-                    price: finalPrice,
-                    priceWithTax: finalPrice,
+                    price: rawPrice,
+                    priceWithTax: rawPrice,
+                    effectivePrice: finalPrice,
                     rawPrice,
                     promotionalPrice: onPromo ? promoPrice : null,
                     compareAtPrice: compareAt,
@@ -208,7 +209,7 @@ export function VendorShopClient({ vendor }: VendorShopClientProps) {
                     stockLevel: vr.stockLevel || 'IN_STOCK',
                     winningOffer: {
                         id: `${product.id}-${vr.id}-${vendor.id}`,
-                        price: finalPrice,
+                        price: rawPrice,
                         promotionalPrice: onPromo ? promoPrice : null,
                         onPromotion: onPromo,
                         discountPercentage: discountPercent,
@@ -746,14 +747,21 @@ export function VendorShopClient({ vendor }: VendorShopClientProps) {
                                                                     </p>
                                                                 )}
                                                             </div>
-                                                            <div className="flex items-baseline gap-2">
+                                                            <div className="flex items-baseline gap-2 flex-wrap">
                                                                 <span className="text-base font-black text-primary">
-                                                                    {new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'XOF', minimumFractionDigits: 0 }).format(item.price)}
+                                                                    {new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'XOF', minimumFractionDigits: 0 }).format(item.effectivePrice ?? item.price)}
                                                                 </span>
-                                                                {item.onPromotion && item.rawPrice > item.price && (
-                                                                    <span className="text-xs text-slate-400 line-through">
-                                                                        {new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'XOF', minimumFractionDigits: 0 }).format(item.rawPrice)}
-                                                                    </span>
+                                                                {item.onPromotion && item.rawPrice > (item.effectivePrice ?? item.price) && (
+                                                                    <>
+                                                                        <span className="text-xs text-slate-400 line-through">
+                                                                            {new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'XOF', minimumFractionDigits: 0 }).format(item.rawPrice)}
+                                                                        </span>
+                                                                        {item.discountPercentage > 0 && (
+                                                                            <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-rose-100 text-rose-700">
+                                                                                -{item.discountPercentage}%
+                                                                            </span>
+                                                                        )}
+                                                                    </>
                                                                 )}
                                                             </div>
                                                         </div>

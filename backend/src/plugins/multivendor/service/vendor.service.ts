@@ -3511,10 +3511,14 @@ export class VendorService implements OnApplicationBootstrap {
                         (v as any).featuredAssetId = String(offer.featuredAssetId);
                     }
                     
+                    const offerPromoActive = Boolean(offer.onPromotion && offer.promotionalPrice != null && offer.promotionalPrice > 0);
+                    const variantPromoActive = Boolean((v.customFields as any)?.onPromotion && (v.customFields as any)?.promotionalPrice > 0);
                     v.customFields = {
                         ...(v.customFields || {}),
-                        onPromotion: offer.onPromotion,
-                        promotionalPrice: offer.promotionalPrice,
+                        onPromotion: offerPromoActive || variantPromoActive,
+                        promotionalPrice: offerPromoActive
+                            ? offer.promotionalPrice
+                            : (variantPromoActive ? (v.customFields as any).promotionalPrice : null),
                         offerStatus: offer.status,
                         rejectionReason: offer.rejectionReason,
                     } as any;

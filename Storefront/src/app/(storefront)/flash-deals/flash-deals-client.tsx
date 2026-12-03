@@ -360,14 +360,13 @@ export function FlashDealsClient({ initialProducts, cmsPage }: FlashDealsClientP
 
     const renderFlashGrid = (config?: any) => {
         const take = Number(config?.take) > 0 ? Number(config.take) : 200;
-        const columns = Number(config?.columns) || 4;
+        const columns = Number(config?.columns) || 8;
         const displayItems = filteredFlashProducts.slice(0, take);
 
-        let gridColsClass = "grid-cols-2 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4";
-        if (columns === 2) gridColsClass = "grid-cols-2 sm:grid-cols-2 md:grid-cols-2 lg:grid-cols-2";
-        else if (columns === 3) gridColsClass = "grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-3";
-        else if (columns === 5) gridColsClass = "grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5";
-        else if (columns === 6) gridColsClass = "grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6";
+        let gridColsClass = "grid-cols-3 sm:grid-cols-4 md:grid-cols-6 xl:grid-cols-8";
+        if (columns === 2 || columns === 3 || columns === 4) gridColsClass = "grid-cols-3 sm:grid-cols-4 md:grid-cols-6 xl:grid-cols-8";
+        else if (columns === 5) gridColsClass = "grid-cols-3 sm:grid-cols-5 md:grid-cols-6 xl:grid-cols-10";
+        else if (columns === 6) gridColsClass = "grid-cols-3 sm:grid-cols-5 md:grid-cols-8 xl:grid-cols-12";
 
         if (displayItems.length === 0) {
             return (
@@ -400,17 +399,15 @@ export function FlashDealsClient({ initialProducts, cmsPage }: FlashDealsClientP
                 <div className="flex items-center justify-between text-xs font-bold text-muted-foreground uppercase tracking-wider px-1">
                     <span>{displayItems.length} offre{displayItems.length > 1 ? 's' : ''} en vente flash</span>
                 </div>
-                <div className={`grid ${gridColsClass} gap-2.5 sm:gap-4 md:gap-5`}>
+                <div className={`grid ${gridColsClass} gap-2 sm:gap-2.5`}>
                     {displayItems.map((item, idx) => (
                         <MasterProductCard
                             key={`${item.vendorId || 'v'}-${item.productVariantId || item.productId || idx}`}
                             item={item}
                             config={{
-                                cardTheme: 'default',
-                                imageRatio: 'square',
-                                showQuickAddButton: false,
-                                hideQuickAddButton: true,
                                 ...config,
+                                cardTheme: 'flash',
+                                imageRatio: 'square',
                                 showQuickAddButton: false,
                                 hideQuickAddButton: true,
                             }}

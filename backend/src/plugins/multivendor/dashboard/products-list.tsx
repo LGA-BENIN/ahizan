@@ -1879,6 +1879,7 @@ export function ProductListComponent() {
         isSpamRejection?: boolean;
         rejectionReason?: string;
         targetProductIdToRegraft?: string;
+        targetVariantIdToMerge?: string;
     }) => {
         const currentProdId = aiAssistantProductId || reviewProduct?.id;
         if (!currentProdId) {
@@ -1915,11 +1916,29 @@ export function ProductListComponent() {
 
                 if (variantIds.length > 0) {
                     for (const varId of variantIds) {
-                        await fetchGraphQL(REASSIGN_VARIANT_TO_PRODUCT, {
-                            variantId: varId,
-                            targetProductId: String(targetProd.id),
-                            approveOffer: true,
-                        });
+                        if (data.targetVariantIdToMerge) {
+                            await fetchGraphQL(MERGE_VARIANT_INTO_TARGET_VARIANT, {
+                                sourceVariantId: varId,
+                                targetVariantId: String(data.targetVariantIdToMerge),
+                            });
+                        } else {
+                            await fetchGraphQL(REASSIGN_VARIANT_TO_PRODUCT, {
+                                variantId: varId,
+                                targetProductId: String(targetProd.id),
+                                approveOffer: true,
+                            });
+                        }
+                    }
+                    if (!data.targetVariantIdToMerge && data.variantOptionUpdates && data.variantOptionUpdates.length > 0) {
+                        for (const upd of data.variantOptionUpdates) {
+                            if (upd.options.length > 0) {
+                                await fetchGraphQL(ADMIN_CONFIGURE_VARIANT_OPTIONS, {
+                                    variantId: upd.variantId,
+                                    options: upd.options,
+                                }).catch(() => null);
+                            }
+                        }
+                        await fetchGraphQL(ADMIN_SYNC_PRODUCT_VARIANT_NAMES, { productId: String(targetProd.id) }).catch(() => null);
                     }
                 } else {
                     await fetchGraphQL(REASSIGN_VARIANT_TO_PRODUCT, {
@@ -1946,9 +1965,12 @@ export function ProductListComponent() {
             }
 
             const safeTitle = cleanTitle.slice(0, 250);
-            const rawSlug = (data.seoTitle && data.seoTitle.trim()) 
-                ? data.seoTitle.trim() 
-                : cleanTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+            const rawSlug = cleanTitle
+                .toLowerCase()
+                .normalize('NFD')
+                .replace(/[\u0300-\u036f]/g, '')
+                .replace(/[^a-z0-9]+/g, '-')
+                .replace(/(^-|-$)/g, '');
             const safeSlug = rawSlug.slice(0, 250);
             const safeShortDesc = data.shortDescription?.trim() ? data.shortDescription.trim().slice(0, 250) : undefined;
             const targetCollectionIds = (data.collectionIds && data.collectionIds.length > 0) 
@@ -3236,6 +3258,10 @@ export function ProductListComponent() {
                                                             <span style={{ background: '#fee2e2', color: '#991b1b', border: '1px solid #fecaca', padding: '3px 8px', borderRadius: '12px', fontSize: '11px', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
                                                                 Rejeté
                                                             </span>
+                                                        ) : product.customFields?.approvalStatus === 'suspended' ? (
+                                                            <span style={{ background: '#ffedd5', color: '#9a3412', border: '1px solid #fed7aa', padding: '3px 8px', borderRadius: '12px', fontSize: '11px', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                                                                Suspendu
+                                                            </span>
                                                         ) : (
                                                             <span style={{ background: '#dcfce7', color: '#166534', border: '1px solid #bbf7d0', padding: '3px 8px', borderRadius: '12px', fontSize: '11px', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
                                                                 Validé
@@ -3261,6 +3287,37 @@ export function ProductListComponent() {
                                                                     }}
                                                                 >
                                                                     Modifier
+                                                                </button>
+                                                                <button
+                                                                    onClick={async () => {
+                                                                        const reason = prompt(`Motif de suspension pour "${product.name}" (notifié au vendeur) :`, 'Correction requise sur la fiche ou les offres.');
+                                                                        if (reason === null) return;
+                                                                        try {
+                                                                            await fetchGraphQL(ADMIN_REVIEW_PRODUCT, {
+                                                                                id: product.id,
+                                                                                status: 'suspended',
+                                                                                rejectionReason: reason.trim() || 'Produit suspendu par l\'administration.',
+                                                                                convertToOfficialCatalog: false,
+                                                                            });
+                                                                            queryClient.invalidateQueries({ queryKey: ['marketplaceProducts'] });
+                                                                            alert(`Produit #${product.id} suspendu.`);
+                                                                        } catch (err: any) {
+                                                                            alert('Erreur lors de la suspension : ' + err.message);
+                                                                        }
+                                                                    }}
+                                                                    style={{
+                                                                        padding: '7px 12px',
+                                                                        borderRadius: '8px',
+                                                                        background: '#ffedd5',
+                                                                        color: '#9a3412',
+                                                                        border: '1px solid #fed7aa',
+                                                                        fontSize: '12px',
+                                                                        fontWeight: 700,
+                                                                        cursor: 'pointer',
+                                                                    }}
+                                                                    title="Suspendre ce produit et notifier le vendeur"
+                                                                >
+                                                                    ⏸️ Suspendre
                                                                 </button>
                                                                 <button
                                                                     onClick={() => {
@@ -4472,28 +4529,58 @@ export function ProductListComponent() {
                                             )}
                                         </div>
 
-                                        <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end', marginTop: '6px', borderTop: '1px solid #e2e8f0', paddingTop: '16px' }}>
+                                        <div style={{ display: 'flex', gap: '10px', justifyContent: 'space-between', alignItems: 'center', marginTop: '6px', borderTop: '1px solid #e2e8f0', paddingTop: '16px', flexWrap: 'wrap' }}>
                                             <button
                                                 type="button"
-                                                onClick={() => setReviewProduct(null)}
-                                                style={{ padding: '10px 18px', borderRadius: '10px', border: '1px solid #cbd5e1', background: '#ffffff', fontSize: '12px', fontWeight: 700, cursor: 'pointer', color: '#475569' }}
-                                            >
-                                                Annuler
-                                            </button>
-                                            <button
-                                                type="submit"
-                                                disabled={isSubmittingReview || !officialTitle.trim()}
-                                                style={{
-                                                    padding: '12px 26px', borderRadius: '10px', border: 'none', fontSize: '13px', fontWeight: 800, cursor: 'pointer',
-                                                    background: '#2563eb', color: '#ffffff', boxShadow: '0 4px 12px rgba(37,99,235,0.25)',
+                                                disabled={isSubmittingReview}
+                                                onClick={async () => {
+                                                    if (!reviewProduct) return;
+                                                    const reason = prompt('Motif du refus à notifier au vendeur :', reviewProduct.customFields?.rejectionReason || 'Fiche produit non conforme aux critères Ahizan.');
+                                                    if (reason === null) return;
+                                                    setIsSubmittingReview(true);
+                                                    try {
+                                                        await fetchGraphQL(ADMIN_REVIEW_PRODUCT, {
+                                                            id: reviewProduct.id,
+                                                            status: 'rejected',
+                                                            rejectionReason: reason.trim() || 'Non conforme',
+                                                            convertToOfficialCatalog: false,
+                                                        });
+                                                        queryClient.invalidateQueries({ queryKey: ['marketplaceProducts'] });
+                                                        setReviewProduct(null);
+                                                        alert(`Produit #${reviewProduct.id} rejeté. Le vendeur a été notifié.`);
+                                                    } catch (err: any) {
+                                                        alert('Erreur lors du rejet : ' + err.message);
+                                                    } finally {
+                                                        setIsSubmittingReview(false);
+                                                    }
                                                 }}
+                                                style={{ padding: '10px 18px', borderRadius: '10px', border: '1px solid #fecaca', background: '#fee2e2', fontSize: '12px', fontWeight: 700, cursor: 'pointer', color: '#991b1b' }}
                                             >
-                                                {isSubmittingReview ? 'Enregistrement...' : (
-                                                    (!reviewProduct?.customFields?.vendor || reviewProduct?.customFields?.approvalStatus === 'approved')
-                                                        ? 'Mettre à jour la Fiche & Passer aux Déclinaisons ➔'
-                                                        : 'Valider la Fiche & Passer aux Déclinaisons ➔'
-                                                )}
+                                                🚫 Rejeter le produit
                                             </button>
+                                            <div style={{ display: 'flex', gap: '10px' }}>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setReviewProduct(null)}
+                                                    style={{ padding: '10px 18px', borderRadius: '10px', border: '1px solid #cbd5e1', background: '#ffffff', fontSize: '12px', fontWeight: 700, cursor: 'pointer', color: '#475569' }}
+                                                >
+                                                    Annuler
+                                                </button>
+                                                <button
+                                                    type="submit"
+                                                    disabled={isSubmittingReview || !officialTitle.trim()}
+                                                    style={{
+                                                        padding: '12px 26px', borderRadius: '10px', border: 'none', fontSize: '13px', fontWeight: 800, cursor: 'pointer',
+                                                        background: '#2563eb', color: '#ffffff', boxShadow: '0 4px 12px rgba(37,99,235,0.25)',
+                                                    }}
+                                                >
+                                                    {isSubmittingReview ? 'Enregistrement...' : (
+                                                        (!reviewProduct?.customFields?.vendor || reviewProduct?.customFields?.approvalStatus === 'approved')
+                                                            ? 'Mettre à jour la Fiche & Passer aux Déclinaisons ➔'
+                                                            : 'Valider la Fiche & Passer aux Déclinaisons ➔'
+                                                    )}
+                                                </button>
+                                            </div>
                                         </div>
                                     </form>
                                 )}
@@ -5081,45 +5168,12 @@ export function ProductListComponent() {
                                 />
                             </div>
 
-                            {/* Catégories / Collections */}
-                            <div>
-                                <label style={{ fontSize: '11px', fontWeight: 800, textTransform: 'uppercase', color: '#334155', display: 'block', marginBottom: '6px' }}>
-                                    Catégories / Collections Ahizan :
-                                </label>
-                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', maxHeight: '130px', overflowY: 'auto', padding: '10px', border: '1px solid #e2e8f0', borderRadius: '10px', background: '#fafafa' }}>
-                                    {collections.map((c: any) => {
-                                        const isSelected = editFormData.collectionIds.includes(c.id);
-                                        return (
-                                            <button
-                                                key={c.id}
-                                                type="button"
-                                                onClick={() => {
-                                                    const updated = isSelected 
-                                                        ? editFormData.collectionIds.filter(id => id !== c.id)
-                                                        : [...editFormData.collectionIds, c.id];
-                                                    setEditFormData({ ...editFormData, collectionIds: updated });
-                                                }}
-                                                style={{
-                                                    padding: '6px 12px',
-                                                    borderRadius: '8px',
-                                                    fontSize: '12px',
-                                                    fontWeight: isSelected ? 800 : 500,
-                                                    border: isSelected ? '1px solid #2563eb' : '1px solid #cbd5e1',
-                                                    background: isSelected ? '#eff6ff' : '#ffffff',
-                                                    color: isSelected ? '#2563eb' : '#475569',
-                                                    cursor: 'pointer',
-                                                    display: 'flex',
-                                                    alignItems: 'center',
-                                                    gap: '6px',
-                                                }}
-                                            >
-                                                <span>{isSelected ? '✓' : '+'}</span>
-                                                <span>{c.name}</span>
-                                            </button>
-                                        );
-                                    })}
-                                </div>
-                            </div>
+                            {/* Catégories / Collections (Arbre structuré avec coche automatique des parents) */}
+                            <CategoryTreeSelector
+                                collectionTree={reviewCollectionTree}
+                                selectedIds={editFormData.collectionIds}
+                                onChangeSelectedIds={nextIds => setEditFormData({ ...editFormData, collectionIds: nextIds })}
+                            />
 
                             {/* Option Groups Summary */}
                             {editingProduct.optionGroups && editingProduct.optionGroups.length > 0 && (

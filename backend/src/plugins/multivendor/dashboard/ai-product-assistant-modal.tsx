@@ -63,6 +63,7 @@ export interface AIProductAssistantModalProps {
     isSpamRejection?: boolean;
     rejectionReason?: string;
     targetProductIdToRegraft?: string;
+    targetVariantIdToMerge?: string;
   }) => void;
 }
 
@@ -97,6 +98,7 @@ export function AIProductAssistantModal({
 
   // Target product preview & search for re-grafting
   const [regraftTargetProduct, setRegraftTargetProduct] = useState<any>(null);
+  const [selectedTargetVariantId, setSelectedTargetVariantId] = useState<string | null>(null);
   const [showRegraftPicker, setShowRegraftPicker] = useState(false);
   const [regraftSearchQuery, setRegraftSearchQuery] = useState('');
   const [regraftSearchResults, setRegraftSearchResults] = useState<any[]>([]);
@@ -214,7 +216,7 @@ export function AIProductAssistantModal({
         if (!isMounted) return;
         setAnalysis(res);
 
-        // Initialize editable options per seller variant
+        // Initialize editable options per seller variant (including AI-suggested new variant options)
         const initialEdits: Record<string, Record<string, string>> = {};
         for (const sv of res.sellerVariants || []) {
           const map: Record<string, string> = {};
@@ -223,9 +225,21 @@ export function AIProductAssistantModal({
               map[opt.groupName] = opt.value;
             }
           }
+          if (Object.keys(map).length === 0 && res.duplicateMatch?.suggestedNewVariantOptions?.length) {
+            for (const sug of res.duplicateMatch.suggestedNewVariantOptions) {
+              if (sug.groupName && sug.valueName) {
+                map[sug.groupName] = sug.valueName;
+              }
+            }
+          }
           initialEdits[sv.id] = map;
         }
         setVariantOptionEdits(initialEdits);
+        setSelectedTargetVariantId(
+          res.duplicateMatch?.matchType === 'EXACT_VARIANT' && res.duplicateMatch?.targetVariantId
+            ? String(res.duplicateMatch.targetVariantId)
+            : null
+        );
 
         // Fetch full target product details from Admin API if duplicate detected
         if (res.duplicateMatch?.found && res.duplicateMatch.targetProductId) {
@@ -236,6 +250,11 @@ export function AIProductAssistantModal({
                 name
                 featuredAsset { id preview }
                 collections { id name }
+                optionGroups {
+                  id
+                  name
+                  options { id name }
+                }
                 variants {
                   id
                   name
@@ -454,6 +473,7 @@ export function AIProductAssistantModal({
         isSpamRejection: false,
         rejectionReason: undefined,
         targetProductIdToRegraft: targetRegraftId ? String(targetRegraftId) : undefined,
+        targetVariantIdToMerge: overrideRegraft && selectedTargetVariantId ? String(selectedTargetVariantId) : undefined,
       });
     } finally {
       setIsSaving(false);
@@ -641,9 +661,114 @@ export function AIProductAssistantModal({
                           disabled={isSaving}
                           style={{ padding: '9px 14px', borderRadius: '8px', border: 'none', background: '#0284c7', color: '#ffffff', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
                         >
-                          Re-greffer sur ce produit
+                          {selectedTargetVariantId ? 'Fusionner sur cette variante' : 'Ajouter comme nouvelle variante'}
                         </button>
                       </div>
+                    </div>
+                  )}
+
+                  {/* Liste des variantes existantes du produit cible pour choisir : Nouvelle variante OU Fusion */}
+                  {regraftTargetProduct && (
+                    <div style={{ background: '#ffffff', border: '1px solid #cbd5e1', borderRadius: '8px', padding: '10px', display: 'grid', gap: '8px' }}>
+                      <div style={{ fontSize: '12px', fontWeight: 700, color: '#0f172a' }}>
+                        {analysis?.duplicateMatch?.matchType === 'NEW_VARIANT'
+                          ? '✨ L\'IA suggère d\'ajouter ce produit comme nouvelle variante sous cette fiche :'
+                          : 'Choisissez comment rattacher ce produit :'}
+                      </div>
+                      <label style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', padding: '8px 10px', borderRadius: '6px', background: !selectedTargetVariantId ? '#eff6ff' : '#f8fafc', border: !selectedTargetVariantId ? '1px solid #3b82f6' : '1px solid #e2e8f0', cursor: 'pointer', fontSize: '12px' }}>
+                        <input
+                          type="radio"
+                          name="aiRegraftMode"
+                          checked={!selectedTargetVariantId}
+                          onChange={() => setSelectedTargetVariantId(null)}
+                          style={{ marginTop: '3px' }}
+                        />
+                        <div style={{ flex: 1 }}>
+                          <div>
+                            <strong>Créer une nouvelle variante</strong> sous « {regraftTargetProduct.name} »
+                          </div>
+                          {analysis?.duplicateMatch?.suggestedNewVariantOptions?.length ? (
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '6px' }}>
+                              {analysis.duplicateMatch.suggestedNewVariantOptions.map((o, idx) => {
+                                const targetGroups: any[] = regraftTargetProduct.optionGroups || [];
+                                const groupOnTarget = targetGroups.find(g => g.name.toLowerCase() === o.groupName.toLowerCase());
+                                const groupOnPlatform = globalOptionGroups.find(g => g.name.toLowerCase() === o.groupName.toLowerCase());
+                                const valueOnTarget = groupOnTarget?.options?.some((opt: any) => opt.name.toLowerCase() === o.valueName.toLowerCase());
+                                const valueOnPlatform = groupOnPlatform?.options?.some((opt: any) => opt.name.toLowerCase() === o.valueName.toLowerCase());
+
+                                let actionBadge = 'Option existante';
+                                let badgeBg = '#dcfce7';
+                                let badgeColor = '#166534';
+
+                                if (!groupOnPlatform) {
+                                  actionBadge = `+ Nouveau groupe "${o.groupName}" + valeur "${o.valueName}" à créer`;
+                                  badgeBg = '#fef3c7';
+                                  badgeColor = '#92400e';
+                                } else if (!groupOnTarget) {
+                                  actionBadge = `+ Ajouter groupe "${o.groupName}" à cette fiche → "${o.valueName}"`;
+                                  badgeBg = '#e0f2fe';
+                                  badgeColor = '#075985';
+                                } else if (!valueOnTarget && !valueOnPlatform) {
+                                  actionBadge = `Groupe "${o.groupName}" → + Nouvelle valeur "${o.valueName}" à créer`;
+                                  badgeBg = '#fef3c7';
+                                  badgeColor = '#92400e';
+                                } else if (!valueOnTarget) {
+                                  actionBadge = `Groupe "${o.groupName}" → ajouter valeur "${o.valueName}"`;
+                                  badgeBg = '#e0f2fe';
+                                  badgeColor = '#075985';
+                                }
+
+                                return (
+                                  <span key={idx} style={{ background: badgeBg, color: badgeColor, padding: '3px 8px', borderRadius: '6px', fontSize: '11px', fontWeight: 700 }}>
+                                    {actionBadge}
+                                  </span>
+                                );
+                              })}
+                            </div>
+                          ) : null}
+                        </div>
+                      </label>
+
+                      {regraftTargetProduct.variants && regraftTargetProduct.variants.length > 0 && (
+                        <div style={{ display: 'grid', gap: '4px', maxHeight: '150px', overflowY: 'auto' }}>
+                          <div style={{ fontSize: '11px', fontWeight: 700, color: '#64748b' }}>
+                            Ou fusionner avec une variante déjà existante :
+                          </div>
+                          {regraftTargetProduct.variants.map((tv: any) => {
+                            const isPicked = String(selectedTargetVariantId) === String(tv.id);
+                            return (
+                              <label
+                                key={tv.id}
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  gap: '8px',
+                                  padding: '5px 8px',
+                                  borderRadius: '6px',
+                                  background: isPicked ? '#eff6ff' : '#ffffff',
+                                  border: isPicked ? '1px solid #3b82f6' : '1px solid #e2e8f0',
+                                  cursor: 'pointer',
+                                  fontSize: '12px',
+                                }}
+                              >
+                                <input
+                                  type="radio"
+                                  name="aiRegraftMode"
+                                  checked={isPicked}
+                                  onChange={() => setSelectedTargetVariantId(String(tv.id))}
+                                />
+                                {tv.featuredAsset?.preview && (
+                                  <img src={tv.featuredAsset.preview} alt="" style={{ width: '28px', height: '28px', borderRadius: '4px', objectFit: 'cover' }} />
+                                )}
+                                <span style={{ flex: 1, fontWeight: 600, color: '#0f172a' }}>{tv.name}</span>
+                                <span style={{ fontSize: '11px', color: '#475569' }}>
+                                  {Math.round((tv.price || 0) / 100).toLocaleString('fr-FR')} FCFA
+                                </span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
                   )}
 

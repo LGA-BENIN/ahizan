@@ -183,8 +183,29 @@ export function createProductTools(client: AhizanClient, getContext?: () => Requ
     }),
     execute: async ({ query, brand, excludeId }) => {
       const context = getContext?.();
-      const terms = query.split(/\s+/).filter(w => w.length > 2);
-      const searchTerms = [query, ...(brand ? [brand] : []), ...terms.slice(0, 3)];
+      const stopAndColorWords = new Set([
+        'pour', 'avec', 'sans', 'dans', 'chez', 'tres', 'plus', 'neuf', 'nouveau', 'nouvelle',
+        'homme', 'femme', 'enfant', 'bebe', 'fille', 'garcon', 'adulte', 'unisexe',
+        'noir', 'noire', 'blanc', 'blanche', 'rouge', 'bleu', 'bleue', 'vert', 'verte',
+        'jaune', 'marron', 'gris', 'grise', 'rose', 'violet', 'orange', 'beige', 'dore', 'argent',
+        'petit', 'petite', 'grand', 'grande', 'taille', 'pointure', 'couleur', 'pack', 'lot',
+      ]);
+      const normalizeWord = (w: string) =>
+        w.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
+
+      const terms = query
+        .split(/\s+/)
+        .map(w => w.trim())
+        .filter(w => {
+          const norm = normalizeWord(w);
+          return norm.length >= 3 && !stopAndColorWords.has(norm);
+        });
+      const brandNorm = brand ? normalizeWord(brand) : '';
+      const searchTerms = Array.from(new Set([
+        query,
+        ...(brand && brandNorm.length >= 3 && !stopAndColorWords.has(brandNorm) ? [brand] : []),
+        ...terms.slice(0, 3),
+      ]));
 
       const candidateMap = new Map<string, any>();
 
@@ -201,7 +222,18 @@ export function createProductTools(client: AhizanClient, getContext?: () => Requ
                   slug
                   description
                   featuredAsset { id preview }
-                  variants { id sku price }
+                  variants {
+                    id
+                    name
+                    sku
+                    price
+                    featuredAsset { id preview }
+                    options {
+                      id
+                      name
+                      group { id name }
+                    }
+                  }
                   collections { id name }
                 }
               }
@@ -235,6 +267,16 @@ export function createProductTools(client: AhizanClient, getContext?: () => Requ
           featuredAssetPreview: candidate.featuredAsset?.preview || null,
           similarityScore: Math.round(similarityScore * 100) / 100,
           variantsCount: candidate.variants?.length || 0,
+          variants: (candidate.variants || []).slice(0, 8).map((v: any) => ({
+            id: String(v.id),
+            name: v.name,
+            price: v.price,
+            image: v.featuredAsset?.preview || null,
+            options: (v.options || []).map((o: any) => ({
+              groupName: o.group?.name || 'Option',
+              value: o.name,
+            })),
+          })),
           collections: candidate.collections?.map((c: any) => c.name).filter((n: string) => n !== '__root_collection__') || [],
           reason: similarityScore > 0.5 ? 'Forte concordance textuelle et thématique' : 'Mots-clés partiellement partagés'
         };

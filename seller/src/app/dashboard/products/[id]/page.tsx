@@ -44,11 +44,45 @@ export default async function EditProductPage({ params }: EditProductPageProps) 
         );
     }
 
-    const isDraft = product.customFields?.approvalStatus === 'draft';
+    const approvalStatus = product.customFields?.approvalStatus || 'pending';
+    const rejectionReason = product.customFields?.rejectionReason;
+    const isEditableFullProduct =
+        approvalStatus === 'draft' ||
+        approvalStatus === 'pending' ||
+        approvalStatus === 'rejected' ||
+        approvalStatus === 'suspended';
 
-    if (isDraft) {
+    if (isEditableFullProduct) {
+        const statusConfig: Record<string, { badge: string; badgeClass: string; title: string; subtitle: string }> = {
+            draft: {
+                badge: 'Brouillon',
+                badgeClass: 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700',
+                title: 'Poursuivre la création de mon article',
+                subtitle: 'Reprenez la configuration de votre fiche produit et déclinaisons avant soumission',
+            },
+            pending: {
+                badge: 'En attente de validation',
+                badgeClass: 'bg-amber-100 dark:bg-amber-900/30 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-700',
+                title: 'Modifier ma proposition en attente',
+                subtitle: 'Vous pouvez modifier votre fiche produit, vos photos et vos déclinaisons tant qu\'elle n\'est pas encore validée',
+            },
+            rejected: {
+                badge: 'Refusé — À corriger',
+                badgeClass: 'bg-red-100 dark:bg-red-900/30 text-red-800 dark:text-red-300 border-red-300 dark:border-red-700',
+                title: 'Corriger et soumettre à nouveau',
+                subtitle: 'Modifiez les éléments demandés ci-dessous puis soumettez votre fiche pour validation',
+            },
+            suspended: {
+                badge: 'Suspendu — Action requise',
+                badgeClass: 'bg-orange-100 dark:bg-orange-900/30 text-orange-800 dark:text-orange-300 border-orange-300 dark:border-orange-700',
+                title: 'Corriger le produit suspendu',
+                subtitle: 'Apportez les corrections demandées ci-dessous pour demander une réactivation',
+            },
+        };
+        const cfg = statusConfig[approvalStatus] || statusConfig.pending;
+
         return (
-            <div className="max-w-4xl mx-auto space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
+            <div className="max-w-4xl mx-auto space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
                 <div className="flex items-center gap-4">
                     <Link href="/dashboard/products">
                         <Button variant="ghost" size="icon" className="rounded-full bg-muted/50 hover:bg-muted cursor-pointer">
@@ -57,18 +91,27 @@ export default async function EditProductPage({ params }: EditProductPageProps) 
                     </Link>
                     <div>
                         <div className="flex items-center gap-2">
-                            <span className="text-[10px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700">
-                                Brouillon
+                            <span className={`text-[10px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded-full border ${cfg.badgeClass}`}>
+                                {cfg.badge}
                             </span>
                         </div>
                         <h1 className="text-3xl font-serif font-black tracking-tight mt-1 text-foreground">
-                            Poursuivre la création de mon article
+                            {cfg.title}
                         </h1>
-                        <p className="text-xs text-muted-foreground font-semibold uppercase tracking-wider mt-0.5">
-                            Reprenez la configuration de votre fiche produit et déclinaisons avant soumission
+                        <p className="text-xs text-muted-foreground font-semibold mt-0.5">
+                            {cfg.subtitle}
                         </p>
                     </div>
                 </div>
+
+                {(approvalStatus === 'rejected' || approvalStatus === 'suspended') && rejectionReason && (
+                    <div className="rounded-2xl border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/30 p-4 text-sm text-red-900 dark:text-red-200">
+                        <div className="font-bold mb-1">
+                            {approvalStatus === 'rejected' ? 'Motif du refus :' : 'Motif de la suspension :'}
+                        </div>
+                        <div>{rejectionReason}</div>
+                    </div>
+                )}
 
                 <div className="bg-card rounded-2xl md:rounded-[2.5rem] border border-border shadow-sm p-4 sm:p-10">
                     <CreateProductForm initialProduct={product} collectionTree={collectionTree} marketplaceSettings={marketplaceSettings} />

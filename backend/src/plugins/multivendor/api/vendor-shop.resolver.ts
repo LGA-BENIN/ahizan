@@ -962,10 +962,14 @@ export class VendorShopResolver {
                     (v as any).stockOnHand = offerStock;
                     if (offer.sku) v.sku = offer.sku;
 
+                    const offerPromoActive = Boolean(offer.onPromotion && offer.promotionalPrice != null && offer.promotionalPrice > 0);
+                    const variantPromoActive = Boolean((v.customFields as any)?.onPromotion && (v.customFields as any)?.promotionalPrice > 0);
                     v.customFields = {
                         ...(v.customFields || {}),
-                        onPromotion: offer.onPromotion,
-                        promotionalPrice: offer.promotionalPrice,
+                        onPromotion: offerPromoActive || variantPromoActive,
+                        promotionalPrice: offerPromoActive
+                            ? offer.promotionalPrice
+                            : (variantPromoActive ? (v.customFields as any).promotionalPrice : null),
                         offerStatus: offer.status,
                         rejectionReason: offer.rejectionReason,
                     } as any;
@@ -3026,8 +3030,12 @@ export class ProductShopResolver {
                 const offer = offerMap.get(String(v.id));
                 if (offer) {
                     if (!v.customFields) (v as any).customFields = {};
-                    (v.customFields as any).onPromotion = offer.onPromotion;
-                    (v.customFields as any).promotionalPrice = offer.promotionalPrice;
+                    const variantPromoActive = Boolean((v.customFields as any).onPromotion && (v.customFields as any).promotionalPrice > 0);
+                    const offerPromoActive = Boolean(offer.onPromotion && offer.promotionalPrice != null && offer.promotionalPrice > 0);
+                    (v.customFields as any).onPromotion = offerPromoActive || variantPromoActive;
+                    (v.customFields as any).promotionalPrice = offerPromoActive
+                        ? offer.promotionalPrice
+                        : (variantPromoActive ? (v.customFields as any).promotionalPrice : null);
                     (v.customFields as any).offerStatus = offer.status;
                     (v.customFields as any).rejectionReason = offer.rejectionReason;
                     if (offer.price != null) (v as any).listPrice = Number(offer.price);
@@ -3182,10 +3190,14 @@ export class ProductVariantShopResolver {
                 `, [(vendor as any).id.toString(), variant.id.toString()]).catch(() => null);
 
                 if (offer && offer.length > 0) {
+                    const offerPromoActive = Boolean(offer[0].onPromotion && offer[0].promotionalPrice != null && offer[0].promotionalPrice > 0);
+                    const basePromoActive = Boolean((baseCustomFields as any).onPromotion && (baseCustomFields as any).promotionalPrice > 0);
                     baseCustomFields = {
                         ...baseCustomFields,
-                        onPromotion: offer[0].onPromotion ?? (baseCustomFields as any).onPromotion,
-                        promotionalPrice: offer[0].promotionalPrice ?? (baseCustomFields as any).promotionalPrice,
+                        onPromotion: offerPromoActive || basePromoActive,
+                        promotionalPrice: offerPromoActive
+                            ? offer[0].promotionalPrice
+                            : (basePromoActive ? (baseCustomFields as any).promotionalPrice : null),
                         offerStatus: offer[0].status ?? (baseCustomFields as any).offerStatus,
                         rejectionReason: offer[0].rejectionReason ?? (baseCustomFields as any).rejectionReason,
                     };
@@ -3199,10 +3211,14 @@ export class ProductVariantShopResolver {
                     LIMIT 1
                 `, [variant.id.toString()]).catch(() => null);
                 if (offer && offer.length > 0) {
+                    const offerPromoActive = Boolean(offer[0].onPromotion && offer[0].promotionalPrice != null && offer[0].promotionalPrice > 0);
+                    const basePromoActive = Boolean((baseCustomFields as any).onPromotion && (baseCustomFields as any).promotionalPrice > 0);
                     baseCustomFields = {
                         ...baseCustomFields,
-                        onPromotion: offer[0].onPromotion ?? (baseCustomFields as any).onPromotion,
-                        promotionalPrice: offer[0].promotionalPrice ?? (baseCustomFields as any).promotionalPrice,
+                        onPromotion: offerPromoActive || basePromoActive,
+                        promotionalPrice: offerPromoActive
+                            ? offer[0].promotionalPrice
+                            : (basePromoActive ? (baseCustomFields as any).promotionalPrice : null),
                         offerStatus: offer[0].status ?? (baseCustomFields as any).offerStatus,
                         rejectionReason: offer[0].rejectionReason ?? (baseCustomFields as any).rejectionReason,
                     };

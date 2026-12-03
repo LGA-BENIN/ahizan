@@ -134,12 +134,15 @@ export interface ProductApprovalAnalysis {
   sellerVariants?: SellerVariantSummary[];
   duplicateMatch: {
     found: boolean;
+    matchType?: 'EXACT_VARIANT' | 'NEW_VARIANT' | 'NONE';
     confidence: number;
     targetProductId?: string;
     targetProductName?: string;
     targetProductImage?: string;
     targetProductCollections?: string[];
     targetProductVariantsCount?: number;
+    targetVariantId?: string;
+    suggestedNewVariantOptions?: Array<{ groupName: string; valueName: string }>;
     similarityScore?: number;
     reason?: string;
   };

@@ -70,6 +70,15 @@ export const proposedOfficialProductSchema = z.object({
   optionGroups: z.array(optionGroupSuggestionSchema).optional().describe('Groupes d\'options réels exhaustifs (ex: Couleur, Capacité de Stockage, Taille/Pointure) avec toutes les valeurs officielles constructeur'),
   variantsMatrix: z.array(variantSuggestionSchema).optional().describe('Matrice complète et exhaustive de toutes les déclinaisons officielles existant réellement dans le monde pour ce produit (combinaisons couleur x stockage ou taille x couleur), avec isCurrentSellerVariant: true pour l\'offre soumise et isCurrentSellerVariant: false pour toutes les autres déclinaisons officielles sœurs à pré-créer'),
 
+  // Détection produit existant / regroupement en variante
+  matchedExistingProductId: z.string().optional().describe('ID du produit officiel existant le plus proche si c\'est le même produit ou une nouvelle variante de ce produit'),
+  matchRelationType: z.enum(['EXACT_VARIANT', 'NEW_VARIANT', 'NONE']).optional().describe('EXACT_VARIANT = même produit et même variante ; NEW_VARIANT = même produit mais nouvelle déclinaison (ex: autre couleur/pointure) ; NONE = produit différent'),
+  matchedTargetVariantId: z.string().optional().describe('Si EXACT_VARIANT, ID de la variante officielle existante correspondante'),
+  suggestedNewVariantOptions: z.array(z.object({
+    groupName: z.string(),
+    valueName: z.string(),
+  })).optional().describe('Si NEW_VARIANT, paires OptionGroup/Valeur à associer à cette nouvelle variante (ex: Couleur=Noir)'),
+
   // Spécifications & Images
   technicalSpecs: z.array(technicalSpecSchema).optional().describe('Attributs et caractéristiques techniques clés structurés'),
   suggestedOfficialImages: z.array(suggestedOfficialImageSchema).describe('Sélection de visuels officiels HD recommandés'),
@@ -91,15 +100,21 @@ export const hypothesisProposalSchema = z.object({
 });
 
 export const duplicateMatchSchema = z.object({
-  found: z.boolean().describe('Vrai si un doublon probant existe au catalogue officiel'),
+  found: z.boolean().describe('Vrai si un doublon ou produit parent pour variante existe au catalogue officiel'),
+  matchType: z.enum(['EXACT_VARIANT', 'NEW_VARIANT', 'NONE']).optional().describe('Type de correspondance'),
   confidence: z.number().min(0).max(1).describe('Niveau de certitude de 0 à 1'),
-  targetProductId: z.string().optional().describe('ID du produit officiel cible pour re-greffage'),
+  targetProductId: z.string().optional().describe('ID du produit officiel cible pour re-greffage ou ajout de variante'),
   targetProductName: z.string().optional().describe('Nom du produit officiel existant'),
   targetProductImage: z.string().optional().describe('URL image du produit officiel existant'),
   targetProductCollections: z.array(z.string()).optional().describe('Collections du produit officiel existant'),
   targetProductVariantsCount: z.number().optional().describe('Nombre de variantes du produit officiel existant'),
+  targetVariantId: z.string().optional().describe('ID de la variante existante si EXACT_VARIANT'),
+  suggestedNewVariantOptions: z.array(z.object({
+    groupName: z.string(),
+    valueName: z.string(),
+  })).optional().describe('Options suggérées si NEW_VARIANT'),
   similarityScore: z.number().optional().describe('Score de similarité textuelle/sémantique'),
-  reason: z.string().optional().describe('Explication de la détection de doublon'),
+  reason: z.string().optional().describe('Explication de la détection de doublon ou regroupement'),
 });
 
 export const qualityScoreAuditSchema = z.object({

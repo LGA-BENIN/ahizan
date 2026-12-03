@@ -68,6 +68,17 @@ export class SellerOfferService {
         }
         const existingOffers = await qb.getMany();
 
+        // Fallback to variant customFields promotion if offer doesn't have its own promo set
+        for (const offer of existingOffers) {
+            const variantCf = (offer.productVariant as any)?.customFields;
+            const offerPromoActive = Boolean(offer.onPromotion && offer.promotionalPrice != null && offer.promotionalPrice > 0);
+            const variantPromoActive = Boolean(variantCf?.onPromotion && variantCf?.promotionalPrice != null && variantCf.promotionalPrice > 0);
+            if (!offerPromoActive && variantPromoActive) {
+                offer.onPromotion = true;
+                offer.promotionalPrice = Number(variantCf.promotionalPrice);
+            }
+        }
+
         // Populate vendor fallback coordinates from market/geo_zone if vendor latitude/longitude is null
         const vendorsWithMissingCoords = existingOffers
             .map((o: any) => o.vendor)
@@ -319,9 +330,24 @@ export class SellerOfferService {
             if (input.deliveryTimeValue !== undefined) offer.deliveryTimeValue = input.deliveryTimeValue;
             if (input.deliveryTimeUnit !== undefined) offer.deliveryTimeUnit = input.deliveryTimeUnit;
             if (input.condition !== undefined) offer.condition = input.condition;
-            if (input.onPromotion !== undefined) offer.onPromotion = input.onPromotion;
-            if (input.promotionalPrice !== undefined) offer.promotionalPrice = input.promotionalPrice;
+            if (input.onPromotion !== undefined) {
+                offer.onPromotion = input.onPromotion;
+                if (!input.onPromotion) {
+                    offer.promotionalPrice = null;
+                }
+            }
+            if (input.promotionalPrice !== undefined && offer.onPromotion !== false) {
+                offer.promotionalPrice = input.promotionalPrice;
+            }
             if (input.featuredAssetId !== undefined) offer.featuredAssetId = input.featuredAssetId;
+
+            // Keep product_variant promo customFields aligned when seller updates promo
+            if (input.onPromotion !== undefined || input.promotionalPrice !== undefined) {
+                await this.connection.rawConnection.query(
+                    `UPDATE product_variant SET "customFieldsOnpromotion" = $1, "customFieldsPromotionalprice" = $2, "updatedAt" = NOW() WHERE id = $3`,
+                    [Boolean(offer.onPromotion), offer.onPromotion ? (offer.promotionalPrice ?? null) : null, variant.id]
+                ).catch(() => null);
+            }
             
             // If explicit status is passed (e.g. from superadmin moderation), use it.
             // If superadmin previously requested a correction/commented on the offer, resubmitting sets it to 'pending' for re-validation.

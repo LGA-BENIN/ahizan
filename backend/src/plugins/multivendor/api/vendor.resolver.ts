@@ -1938,7 +1938,7 @@ export class VendorAdminResolver {
             enabled: shouldEnableProduct,
             customFields: {
                 approvalStatus: status,
-                rejectionReason: status === 'rejected' ? (safeRejectionReason || 'Non conforme aux critères Ahizan') : null,
+                rejectionReason: (status === 'rejected' || status === 'suspended') ? (safeRejectionReason || 'Non conforme aux critères Ahizan') : null,
                 ...(safeShortDesc !== undefined ? { shortDescription: safeShortDesc } : {}),
             }
         };
@@ -2496,6 +2496,19 @@ export class VendorAdminResolver {
                                     const content = this.smsService.interpolate(cfg.emailTemplate, vars);
                                     await this.smsService.sendTransactionalEmail(vRow.email, subject, content, settings);
                                 }
+                            }
+                        } else if (status === 'suspended') {
+                            if (vRow.user_id) {
+                                await this.notificationsService.notify(ctx, {
+                                    userId: vRow.user_id.toString(),
+                                    eventType: 'VENDOR_EVENT',
+                                    title: 'Produit Suspendu ⏸️',
+                                    body: `Votre produit "${finalProdName}" a été suspendu. Motif : ${vars.rejectionReason}`,
+                                    actionUrl: `/dashboard/products/${id}`,
+                                    targetRole: 'VENDOR',
+                                    channels: ['IN_APP', 'PUSH'],
+                                    channelId: vRow.channel_id ? parseInt(vRow.channel_id, 10) : undefined,
+                                });
                             }
                         }
                     }

@@ -7,6 +7,8 @@ import { SellerOfferService } from '../service/seller-offer.service';
 import { SellerOffer, DeliveryTimeUnit } from '../entities/seller-offer.entity';
 import { AiNormalizerService } from '../service/ai-normalizer.service';
 import { NotificationsService } from '../../notifications/notifications.service';
+import { OptionGroupGovernanceService, OptionScope } from '../service/option-group-governance.service';
+import { CategoryGovernanceService } from '../service/category-governance.service';
 
 
 /**
@@ -33,6 +35,8 @@ export class VendorShopResolver {
         private roleService: RoleService,
         private notificationsService: NotificationsService,
         private customerService: CustomerService,
+        private optionGroupGovernanceService: OptionGroupGovernanceService,
+        private categoryGovernanceService: CategoryGovernanceService,
     ) { }
 
     /**
@@ -87,16 +91,47 @@ export class VendorShopResolver {
     }
 
 
+    @Query()
+    async suggestOptionMatches(
+        @Ctx() ctx: RequestContext,
+        @Args('query') query: string,
+        @Args('groupId') groupId?: string,
+    ): Promise<any[]> {
+        const adminCtx = await this.vendorService.getSuperAdminContext(ctx);
+        return this.optionGroupGovernanceService.suggestMatches(adminCtx, query, groupId);
+    }
+
+    @Query()
+    async suggestCategoryMatches(
+        @Ctx() ctx: RequestContext,
+        @Args('query') query: string,
+    ): Promise<any[]> {
+        const adminCtx = await this.vendorService.getSuperAdminContext(ctx);
+        return this.categoryGovernanceService.suggestCategoryMatches(adminCtx, query);
+    }
+
     /**
-     * Returns all ProductOptionGroups with their options for the seller variant configurator.
-     * If collectionId is provided, filters to only allowed option groups configured for that category.
+     * Returns ProductOptionGroups with their options for the seller variant configurator.
+     * Filters strictly to GLOBAL APPROVED groups (plus caller's VENDOR groups if includeVendorScope is true).
+     * If collectionId is provided, filters GLOBAL groups to allowedOptionGroupIds configured for that category.
      */
     @Query()
     async getGlobalOptionGroups(
         @Ctx() ctx: RequestContext,
         @Args('collectionId') collectionId?: string,
+        @Args('includeVendorScope') includeVendorScope?: boolean,
     ): Promise<any[]> {
         const adminCtx = await this.vendorService.getSuperAdminContext(ctx);
+        let currentVendorId: number | null = null;
+        if (includeVendorScope && ctx.activeUserId) {
+            try {
+                const v = await this.vendorService.findByUserId(ctx, ctx.activeUserId.toString());
+                if (v) currentVendorId = Number(v.id);
+            } catch {
+                currentVendorId = null;
+            }
+        }
+
         const repo = this.connection.getRepository(adminCtx, ProductOptionGroup);
         const allGroups = await repo.find({
             relations: ['translations', 'options', 'options.translations'],
@@ -230,11 +265,32 @@ export class VendorShopResolver {
             ],
         };
 
-        // Filter out soft-deleted groups and test/temporary groups, and exclude unwanted groups like 'genre'
-        let groups = allGroups.filter((g: any) => g.deletedAt === null && !g.code.startsWith('auto-') && !g.code.startsWith('temp-') && g.code.toLowerCase().trim() !== 'genre');
+        // Filter out soft-deleted, merged, test/temporary groups, and enforce scope/moderation visibility
+        let groups = allGroups.filter((g: any) => {
+            if (g.deletedAt !== null) return false;
+            if (g.code.startsWith('auto-') || g.code.startsWith('temp-') || g.code.toLowerCase().trim() === 'genre') return false;
+            const cf = g.customFields || {};
+            if (cf.mergedIntoId) return false;
+            const scope = cf.scope || 'GLOBAL';
+            const status = cf.moderationStatus || 'APPROVED';
+            if (scope === 'GLOBAL') {
+                return status === 'APPROVED';
+            }
+            if (scope === 'VENDOR' && currentVendorId) {
+                const allowed: string[] = Array.isArray(cf.allowedVendorIds) ? cf.allowedVendorIds.map(String) : [];
+                if (Number(cf.createdByVendorId) === currentVendorId || allowed.includes(String(currentVendorId))) {
+                    return status === 'APPROVED' || status === 'PENDING';
+                }
+            }
+            return false;
+        });
 
         if (allowedGroupIds && allowedGroupIds.length > 0) {
-            groups = groups.filter((g: any) => allowedGroupIds!.includes(String(g.id)));
+            groups = groups.filter((g: any) => {
+                const scope = g.customFields?.scope || 'GLOBAL';
+                if (scope === 'VENDOR') return true;
+                return allowedGroupIds!.includes(String(g.id));
+            });
         }
 
         const isNoisyCompositeOption = (name: string, groupCode: string): boolean => {
@@ -257,16 +313,32 @@ export class VendorShopResolver {
             'ecran': 'taille-d-cran',
         };
 
-        const groupedCanonicalMap = new Map<string, { id: string; code: string; name: string; options: Map<string, { id: string; code: string; name: string }> }>();
+        const groupedCanonicalMap = new Map<string, { id: string; code: string; name: string; scope: string; moderationStatus: string; options: Map<string, { id: string; code: string; name: string; scope: string; moderationStatus: string }> }>();
 
         for (const g of groups) {
             const rawCode = g.code.toLowerCase().trim();
-            const canonCode = canonicalGroupKeyMap[rawCode] || rawCode;
+            const groupScope = (g as any).customFields?.scope || 'GLOBAL';
+            const groupStatus = (g as any).customFields?.moderationStatus || 'APPROVED';
+            const canonCode = groupScope === 'GLOBAL' ? (canonicalGroupKeyMap[rawCode] || rawCode) : rawCode;
             const groupName = canonCode === 'capacite' ? 'Capacité / Stockage' : resolveName(g, g.code);
-            const dbOptions = (g.options || []).filter((o: any) => o.deletedAt === null);
+            const dbOptions = (g.options || []).filter((o: any) => {
+                if (o.deletedAt !== null) return false;
+                const oCf = o.customFields || {};
+                if (oCf.mergedIntoId) return false;
+                const oScope = oCf.scope || 'GLOBAL';
+                const oStatus = oCf.moderationStatus || 'APPROVED';
+                if (oScope === 'GLOBAL') return oStatus === 'APPROVED';
+                if (oScope === 'VENDOR' && currentVendorId) {
+                    const allowed: string[] = Array.isArray(oCf.allowedVendorIds) ? oCf.allowedVendorIds.map(String) : [];
+                    if (Number(oCf.createdByVendorId) === currentVendorId || allowed.includes(String(currentVendorId))) {
+                        return oStatus !== 'REJECTED';
+                    }
+                }
+                return false;
+            });
 
             if (!groupedCanonicalMap.has(canonCode)) {
-                const optionsMap = new Map<string, { id: string; code: string; name: string }>();
+                const optionsMap = new Map<string, { id: string; code: string; name: string; scope: string; moderationStatus: string }>();
 
                 // Add canonical defaults if available
                 if (canonicalDefaults[canonCode]) {
@@ -279,6 +351,8 @@ export class VendorShopResolver {
                             id: matched ? String(matched.id) : `canon_${canonCode}_${def.code}`,
                             code: def.code,
                             name: def.name,
+                            scope: 'GLOBAL',
+                            moderationStatus: 'APPROVED',
                         });
                     }
                 }
@@ -287,6 +361,8 @@ export class VendorShopResolver {
                     id: String(g.id),
                     code: canonCode,
                     name: groupName,
+                    scope: groupScope,
+                    moderationStatus: groupStatus,
                     options: optionsMap,
                 });
             }
@@ -302,6 +378,8 @@ export class VendorShopResolver {
                         id: String(o.id),
                         code: o.code,
                         name: optName,
+                        scope: (o as any).customFields?.scope || 'GLOBAL',
+                        moderationStatus: (o as any).customFields?.moderationStatus || 'APPROVED',
                     });
                 }
             }
@@ -311,6 +389,8 @@ export class VendorShopResolver {
             id: g.id,
             code: g.code,
             name: g.name,
+            scope: g.scope,
+            moderationStatus: g.moderationStatus,
             options: Array.from(g.options.values()),
         }));
 
@@ -351,7 +431,24 @@ export class VendorShopResolver {
         if (!vendor) {
             throw new Error('No vendor profile found for this user');
         }
-        return this.sellerOfferService.createOrUpdateOffer(ctx, vendor, input.productVariantId, input);
+        const savedOffer = await this.sellerOfferService.createOrUpdateOffer(ctx, vendor, input.productVariantId, input);
+        try {
+            const variantWithProduct = await this.connection.getRepository(ctx, ProductVariant).findOne({
+                where: { id: input.productVariantId },
+                relations: ['product'],
+            });
+            if (variantWithProduct?.product?.id) {
+                const adminCtx = await this.vendorService.getSuperAdminContext(ctx);
+                await this.optionGroupGovernanceService.grantVendorAccessToProductOptionGroups(
+                    adminCtx,
+                    variantWithProduct.product.id,
+                    vendor.id,
+                );
+            }
+        } catch (err: any) {
+            console.warn('[createOrUpdateSellerOffer] grantVendorAccessToProductOptionGroups warning:', err?.message || err);
+        }
+        return savedOffer;
     }
 
     @Mutation()
@@ -455,65 +552,32 @@ export class VendorShopResolver {
                     const cleanGroupName = (ogInput.name || '').trim();
                     if (!cleanGroupName) continue;
 
-                    const currentAttachedGroups = await this.connection.getRepository(transactionalCtx, ProductOptionGroup).find({
-                        where: { products: { id: product.id } },
-                        relations: ['translations', 'options', 'options.translations']
+                    const ogEntity = await this.optionGroupGovernanceService.resolveOrCreateGroup(transactionalCtx, {
+                        name: cleanGroupName,
+                        code: ogInput.code,
+                        requestedScope: ((ogInput as any).scope as OptionScope) || 'PRODUCT',
+                        vendorId: vendor.id,
+                        productId: product.id,
+                        channelId: vendor.channelId,
+                        isDraft: false,
                     });
-
-                    let ogEntity = currentAttachedGroups.find(
-                        (og: any) => og.code === ogInput.code || 
-                                     og.name?.toLowerCase() === cleanGroupName.toLowerCase() ||
-                                     og.translations?.some((t: any) => t.name?.toLowerCase() === cleanGroupName.toLowerCase())
-                    );
-
-                    if (!ogEntity) {
-                        const standardCode = ogInput.code || cleanGroupName.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-                        const existingGlobalGroup = await this.connection.getRepository(transactionalCtx, ProductOptionGroup)
-                            .createQueryBuilder('og')
-                            .leftJoinAndSelect('og.translations', 'translations')
-                            .leftJoinAndSelect('og.options', 'options')
-                            .leftJoinAndSelect('options.translations', 'optionTranslations')
-                            .where('og.code = :code OR LOWER(translations.name) = :name', {
-                                code: standardCode,
-                                name: cleanGroupName.toLowerCase()
-                            })
-                            .getOne();
-
-                        if (existingGlobalGroup) {
-                            ogEntity = existingGlobalGroup;
-                        } else {
-                            ogEntity = await this.productOptionGroupService.create(transactionalCtx, {
-                                code: standardCode,
-                                translations: [{ languageCode: ctx.languageCode, name: cleanGroupName }],
-                            });
-                        }
-                        await this.productService.addOptionGroupToProduct(transactionalCtx, product.id, ogEntity.id).catch(() => null);
-                    }
+                    await this.productService.addOptionGroupToProduct(transactionalCtx, product.id, ogEntity.id).catch(() => null);
 
                     activeOptionGroupIds.add(String(ogEntity.id));
-
-                    const currentOptions = await this.connection.getRepository(transactionalCtx, ProductOption).find({
-                        where: { group: { id: ogEntity.id } },
-                        relations: ['translations'],
-                    });
 
                     for (const optInput of ogInput.options || []) {
                         const optName = (optInput.name || '').trim();
                         if (!optName) continue;
-                        const optCode = optInput.code || optName.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-                        
-                        let optEntity = currentOptions.find(
-                            (o: any) => o.code === optCode || 
-                                         o.name?.toLowerCase() === optName.toLowerCase() ||
-                                         o.translations?.some((t: any) => t.name?.toLowerCase() === optName.toLowerCase())
-                        );
-
-                        if (!optEntity) {
-                            await this.productOptionService.create(transactionalCtx, ogEntity.id, {
-                                code: optCode,
-                                translations: [{ languageCode: ctx.languageCode, name: optName }],
-                            });
-                        }
+                        await this.optionGroupGovernanceService.resolveOrCreateOption(transactionalCtx, {
+                            group: ogEntity,
+                            name: optName,
+                            code: optInput.code,
+                            requestedScope: ((optInput as any).scope as OptionScope) || 'PRODUCT',
+                            vendorId: vendor.id,
+                            productId: product.id,
+                            channelId: vendor.channelId,
+                            isDraft: false,
+                        });
                     }
                 }
             }
@@ -785,6 +849,14 @@ export class VendorShopResolver {
                 }
             }
 
+            if (createdOffers.length > 0) {
+                await this.optionGroupGovernanceService.grantVendorAccessToProductOptionGroups(
+                    transactionalCtx,
+                    product.id,
+                    vendor.id,
+                );
+            }
+
                 if ((product.customFields as any)?.approvalStatus === 'rejected' || (product.customFields as any)?.approvalStatus === 'needs_information') {
                     await this.productService.update(transactionalCtx, {
                         id: product.id,
@@ -893,6 +965,10 @@ export class VendorShopResolver {
 
         const product = await this.productService.findOne(adminCtx, id, [
             'translations',
+            'optionGroups',
+            'optionGroups.translations',
+            'optionGroups.options',
+            'optionGroups.options.translations',
             'variants',
             'variants.translations',
             'variants.options',
@@ -1054,20 +1130,20 @@ export class VendorShopResolver {
         @Ctx() ctx: RequestContext,
         @Args('id') id: string
     ): Promise<Product | null> {
-        return this.connection.getRepository(ctx, Product)
+        const product = await this.connection.getRepository(ctx, Product)
             .createQueryBuilder('product')
             .leftJoinAndSelect('product.translations', 'translations')
             .leftJoinAndSelect('product.featuredAsset', 'featuredAsset')
             .leftJoinAndSelect('product.assets', 'assets')
             .leftJoinAndSelect('product.facetValues', 'facetValues')
             .leftJoinAndSelect('facetValues.translations', 'facetValueTranslations')
-            .leftJoinAndSelect('product.optionGroups', 'optionGroups')
+            .leftJoinAndSelect('product.optionGroups', 'optionGroups', 'optionGroups.deletedAt IS NULL')
             .leftJoinAndSelect('optionGroups.translations', 'optionGroupTranslations')
-            .leftJoinAndSelect('optionGroups.options', 'options')
+            .leftJoinAndSelect('optionGroups.options', 'options', 'options.deletedAt IS NULL')
             .leftJoinAndSelect('options.translations', 'optionTranslations')
             .leftJoinAndSelect('product.variants', 'variants', 'variants.deletedAt IS NULL')
             .leftJoinAndSelect('variants.translations', 'variantTranslations')
-            .leftJoinAndSelect('variants.options', 'variantOptions')
+            .leftJoinAndSelect('variants.options', 'variantOptions', 'variantOptions.deletedAt IS NULL')
             .leftJoinAndSelect('variantOptions.translations', 'variantOptionTranslations')
             .leftJoinAndSelect('variantOptions.group', 'variantOptionGroup')
             .leftJoinAndSelect('variantOptionGroup.translations', 'variantOptionGroupTranslations')
@@ -1077,6 +1153,16 @@ export class VendorShopResolver {
             .where('product.id = :id', { id })
             .andWhere('product.deletedAt IS NULL')
             .getOne();
+
+        if (product && Array.isArray((product as any).optionGroups)) {
+            (product as any).optionGroups = (product as any).optionGroups
+                .filter((og: any) => (og.customFields?.moderationStatus || 'APPROVED') !== 'REJECTED')
+                .map((og: any) => ({
+                    ...og,
+                    options: (og.options || []).filter((o: any) => (o.customFields?.moderationStatus || 'APPROVED') !== 'REJECTED'),
+                }));
+        }
+        return product;
     }
 
     /**
@@ -1182,6 +1268,7 @@ export class VendorShopResolver {
         const isDraft = (input as any).isDraft === true || (input as any).approvalStatus === 'draft';
         const targetApprovalStatus = isDraft ? 'draft' : 'pending';
         
+        const draftIdToExclude = (input as any).draftId || undefined;
         // 1. Pre-validation checks (Price, Stock and SKU uniqueness - bypassed for rough drafts)
         if (!isDraft) {
             if ((input as any).variants && (input as any).variants.length > 0) {
@@ -1191,7 +1278,7 @@ export class VendorShopResolver {
                     if (v.onPromotion && v.promotionalPrice !== undefined) {
                         await this.validateMinimumPrice(ctx, v.promotionalPrice);
                     }
-                    await this.validateSkuUniqueness(ctx, v.sku);
+                    await this.validateSkuUniqueness(ctx, v.sku, undefined, draftIdToExclude);
                 }
             } else {
                 await this.validateMinimumPrice(ctx, input.price);
@@ -1199,7 +1286,7 @@ export class VendorShopResolver {
                 if ((input as any).onPromotion && (input as any).promotionalPrice !== undefined) {
                     await this.validateMinimumPrice(ctx, (input as any).promotionalPrice);
                 }
-                await this.validateSkuUniqueness(ctx, (input as any).sku);
+                await this.validateSkuUniqueness(ctx, (input as any).sku, undefined, draftIdToExclude);
             }
         }
 
@@ -1229,6 +1316,13 @@ export class VendorShopResolver {
                     weight: (input as any).weight,
                     width: (input as any).width,
                     height: (input as any).height,
+                    ...((input as any).proposedCategoryName?.trim() ? {
+                        proposedCategoryName: (input as any).proposedCategoryName.trim(),
+                        proposedParentCollectionId: (input as any).proposedParentCollectionId ? Number((input as any).proposedParentCollectionId) : null,
+                        categoryProposalStatus: isDraft ? 'DRAFT' : 'PENDING',
+                    } : {
+                        categoryProposalStatus: 'NONE',
+                    }),
                 }
             });
 
@@ -1243,28 +1337,15 @@ export class VendorShopResolver {
                     const cleanGroupName = (ogInput.name || '').trim();
                     if (!cleanGroupName) continue;
 
-                    const standardCode = (ogInput.code || cleanGroupName.toLowerCase().replace(/[^a-z0-9]+/g, '-')).trim();
-
-                    // Find or create option group in Default Channel
-                    let optionGroup = await this.connection.getRepository(transactionalCtx, ProductOptionGroup).findOne({
-                        where: { code: standardCode },
-                        relations: ['translations'],
+                    const optionGroup = await this.optionGroupGovernanceService.resolveOrCreateGroup(transactionalCtx, {
+                        name: cleanGroupName,
+                        code: ogInput.code,
+                        requestedScope: (ogInput.scope as OptionScope) || 'PRODUCT',
+                        vendorId: vendor.id,
+                        productId: product.id,
+                        channelId: vendor.channelId,
+                        isDraft,
                     });
-
-                    if (!optionGroup) {
-                        optionGroup = await this.productOptionGroupService.create(transactionalCtx, {
-                            code: standardCode,
-                            translations: [{
-                                languageCode: ctx.languageCode,
-                                name: cleanGroupName,
-                            }]
-                        });
-                    }
-
-                    // Assign group to vendor channel if not already assigned
-                    if (vendor.channelId) {
-                        await this.channelService.assignToChannels(transactionalCtx, ProductOptionGroup, optionGroup.id, [vendor.channelId]).catch(() => null);
-                    }
 
                     await this.productService.addOptionGroupToProduct(transactionalCtx, product.id, optionGroup.id);
                     optionGroups.push(optionGroup);
@@ -1273,36 +1354,22 @@ export class VendorShopResolver {
                         const optName = typeof optInput === 'string' ? optInput : optInput.name;
                         const cleanOptName = (optName || '').trim();
                         if (!cleanOptName) continue;
-                        const optCode = ((typeof optInput === 'object' && optInput.code) ? optInput.code : cleanOptName.toLowerCase().replace(/[^a-z0-9]+/g, '-')).trim();
+                        const optCode = typeof optInput === 'object' ? optInput.code : undefined;
 
-                        const groupOptions = await this.connection.getRepository(transactionalCtx, ProductOption).find({
-                            where: { group: { id: optionGroup.id } },
-                            relations: ['translations']
+                        const option = await this.optionGroupGovernanceService.resolveOrCreateOption(transactionalCtx, {
+                            group: optionGroup,
+                            name: cleanOptName,
+                            code: optCode,
+                            requestedScope: (typeof optInput === 'object' && optInput.scope) ? optInput.scope : (ogInput.scope || 'PRODUCT'),
+                            vendorId: vendor.id,
+                            productId: product.id,
+                            channelId: vendor.channelId,
+                            isDraft,
                         });
-
-                        let option = groupOptions.find((o: any) =>
-                            o.code === optCode ||
-                            o.name?.toLowerCase() === cleanOptName.toLowerCase() ||
-                            o.translations?.some((t: any) => t.name?.toLowerCase().trim() === cleanOptName.toLowerCase())
-                        );
-
-                        if (!option) {
-                            option = await this.productOptionService.create(transactionalCtx, optionGroup.id, {
-                                code: optCode,
-                                translations: [{
-                                    languageCode: ctx.languageCode,
-                                    name: cleanOptName,
-                                }]
-                            });
-                        }
-
-                        if (vendor.channelId) {
-                            await this.channelService.assignToChannels(transactionalCtx, ProductOption, option.id, [vendor.channelId]).catch(() => null);
-                        }
 
                         optionMap.set(`${g}:${cleanOptName.toLowerCase()}`, option);
                         optionMap.set(`${optionGroup.id}:${cleanOptName.toLowerCase()}`, option);
-                        optionMap.set(optCode.toLowerCase(), option);
+                        optionMap.set(option.code.toLowerCase(), option);
                         optionMap.set(cleanOptName.toLowerCase(), option);
                     }
                 }
@@ -1723,6 +1790,11 @@ export class VendorShopResolver {
                 ...(input.weight !== undefined ? { weight: input.weight } : {}),
                 ...(input.width !== undefined ? { width: input.width } : {}),
                 ...(input.height !== undefined ? { height: input.height } : {}),
+                ...((input as any).proposedCategoryName !== undefined ? {
+                    proposedCategoryName: ((input as any).proposedCategoryName || '').trim() || null,
+                    proposedParentCollectionId: (input as any).proposedParentCollectionId ? Number((input as any).proposedParentCollectionId) : null,
+                    categoryProposalStatus: ((input as any).proposedCategoryName || '').trim() ? (isDraft ? 'DRAFT' : 'PENDING') : 'NONE',
+                } : (collectionIds && collectionIds.length > 0 ? { categoryProposalStatus: 'NONE' } : {})),
             }
         };
 
@@ -1763,8 +1835,44 @@ export class VendorShopResolver {
             }
 
             // 4. Handle Option Groups and Options if needed
+            const explicitOptionGroups = (input as any).optionGroups;
             const incomingVariantsCount = variants ? variants.length : 0;
             const productGroups = [...(currentProduct.optionGroups || [])];
+
+            if (Array.isArray(explicitOptionGroups) && explicitOptionGroups.length > 0) {
+                for (const ogInput of explicitOptionGroups) {
+                    const cleanGroupName = (ogInput.name || '').trim();
+                    if (!cleanGroupName) continue;
+                    const resolvedGroup = await this.optionGroupGovernanceService.resolveOrCreateGroup(adminCtx, {
+                        name: cleanGroupName,
+                        code: ogInput.code,
+                        requestedScope: (ogInput.scope as OptionScope) || 'PRODUCT',
+                        vendorId: vendor.id,
+                        productId: id,
+                        channelId: vendor.channelId,
+                        isDraft,
+                    });
+                    if (!productGroups.some(pg => String(pg.id) === String(resolvedGroup.id))) {
+                        await this.productService.addOptionGroupToProduct(transactionalCtx, id, resolvedGroup.id).catch(() => null);
+                        productGroups.push(resolvedGroup as any);
+                    }
+                    for (const optInput of (ogInput.options || [])) {
+                        const optName = typeof optInput === 'string' ? optInput : optInput.name;
+                        const cleanOptName = (optName || '').trim();
+                        if (!cleanOptName) continue;
+                        await this.optionGroupGovernanceService.resolveOrCreateOption(adminCtx, {
+                            group: resolvedGroup,
+                            name: cleanOptName,
+                            code: typeof optInput === 'object' ? optInput.code : undefined,
+                            requestedScope: (typeof optInput === 'object' && optInput.scope) ? optInput.scope : (ogInput.scope || 'PRODUCT'),
+                            vendorId: vendor.id,
+                            productId: id,
+                            channelId: vendor.channelId,
+                            isDraft,
+                        });
+                    }
+                }
+            }
 
             if (variants && Array.isArray(variants) && variants.length > 0) {
                 if (incomingVariantsCount > 1 && productGroups.length === 0) {
@@ -1784,31 +1892,14 @@ export class VendorShopResolver {
                         )) as string[];
 
                         const groupName = this.getOptionGroupName(uniqueValues, g);
-                        const normName = groupName.toLowerCase().trim();
-                        const groupCode = normName === 'couleur' || normName === 'color' 
-                            ? 'couleur' 
-                            : (normName === 'taille' || normName === 'size' ? 'taille' : normName.replace(/[^a-z0-9]+/g, '-'));
-
-                        // Find or create option group in Default Channel (adminCtx)
-                        let optionGroup = await this.connection.getRepository(adminCtx, ProductOptionGroup).findOne({
-                            where: { code: groupCode },
-                            relations: ['translations'],
+                        const optionGroup = await this.optionGroupGovernanceService.resolveOrCreateGroup(adminCtx, {
+                            name: groupName,
+                            requestedScope: 'PRODUCT',
+                            vendorId: vendor.id,
+                            productId: id,
+                            channelId: vendor.channelId,
+                            isDraft,
                         });
-
-                        if (!optionGroup) {
-                            optionGroup = await this.productOptionGroupService.create(adminCtx, {
-                                code: groupCode,
-                                translations: [{
-                                    languageCode: ctx.languageCode,
-                                    name: groupName,
-                                }]
-                            });
-                        }
-
-                        // Assign group to vendor channel if not already assigned
-                        if (vendor.channelId) {
-                            await this.channelService.assignToChannels(adminCtx, ProductOptionGroup, optionGroup.id, [vendor.channelId]).catch(() => null);
-                        }
 
                         await this.productService.addOptionGroupToProduct(transactionalCtx, id, optionGroup.id);
                         productGroups.push(optionGroup as any);
@@ -1822,32 +1913,15 @@ export class VendorShopResolver {
                         for (let g = 0; g < productGroups.length; g++) {
                             const group = productGroups[g];
                             const firstOptionVal = allSameLen ? splitNames[0][g] : variantNames[0];
-                            const optCode = firstOptionVal.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-                            
-                            // Find or create option in Default Channel
-                            const groupOptions = await this.connection.getRepository(adminCtx, ProductOption).find({
-                                where: { group: { id: group.id } },
-                                relations: ['translations']
+                            const option = await this.optionGroupGovernanceService.resolveOrCreateOption(adminCtx, {
+                                group,
+                                name: firstOptionVal,
+                                requestedScope: 'PRODUCT',
+                                vendorId: vendor.id,
+                                productId: id,
+                                channelId: vendor.channelId,
+                                isDraft,
                             });
-                            let option = groupOptions.find((o: any) =>
-                                o.code === optCode ||
-                                o.translations?.some((t: any) => t.name.toLowerCase().trim() === firstOptionVal.toLowerCase().trim())
-                            );
-
-                            if (!option) {
-                                option = await this.productOptionService.create(adminCtx, group.id, {
-                                    code: optCode,
-                                    translations: [{
-                                        languageCode: ctx.languageCode,
-                                        name: firstOptionVal,
-                                    }]
-                                });
-                            }
-
-                            // Assign option to vendor channel if not already assigned
-                            if (vendor.channelId) {
-                                await this.channelService.assignToChannels(adminCtx, ProductOption, option.id, [vendor.channelId]).catch(() => null);
-                            }
 
                             defaultOptionIds.push(option.id);
                         }
@@ -2128,6 +2202,10 @@ export class VendorShopResolver {
                 console.error('[updateMyProduct] Failed to clear rejectionReason:', e);
             }
 
+            if (!isDraft) {
+                await this.optionGroupGovernanceService.submitProductOptionsForReview(transactionalCtx, id).catch(() => null);
+            }
+
             // 7. Re-fetch and emit event so the search index is updated via Job Queue
             const finalProduct = await this.productService.findOne(transactionalCtx, id) as Product;
             this.eventBus.publish(new ProductEvent(transactionalCtx, finalProduct, 'updated', { id }));
@@ -2250,7 +2328,8 @@ export class VendorShopResolver {
             WHERE id = $1
         `, [id]);
         const prod = prodRows?.[0];
-        const isDraft = prod && prod.customFieldsApprovalstatus === 'draft';
+        const approval = (prod?.customFieldsApprovalstatus || '').toLowerCase();
+        const isUnpublished = prod && ['draft', 'pending', 'rejected'].includes(approval);
         const isVendorOwner = prod && (String(prod.customFieldsVendorid) === vendorIdStr || !prod.customFieldsVendorid);
 
         // 1. Delete all seller offers of this vendor for variants of this product
@@ -2273,15 +2352,24 @@ export class VendorShopResolver {
             await this.channelService.removeFromChannels(adminCtx, Product, id, [vendor.channelId]).catch(() => null);
         }
 
-        // 3. If this is a draft product (never approved/published) or owned by this vendor:
-        // Mark product and its variants as deleted so it disappears immediately from vendor catalog
-        if (isDraft && isVendorOwner) {
+        // Check if any other vendor still has an offer on this product
+        const otherOffersRows = await this.connection.rawConnection.query(`
+            SELECT COUNT(*)::int AS cnt FROM seller_offer so
+            INNER JOIN product_variant pv ON pv.id = so."productVariantId"
+            WHERE pv."productId" = $1
+        `, [id]);
+        const hasOtherOffers = (otherOffersRows?.[0]?.cnt || 0) > 0;
+
+        // 3. If this is an unpublished product (draft/pending/rejected) owned by this vendor and no other vendor has offers:
+        // Mark product and its variants as deleted so it disappears immediately and never leaks into central catalog
+        if (isUnpublished && isVendorOwner && !hasOtherOffers) {
             await this.connection.rawConnection.query(`
-                UPDATE product_variant SET "deletedAt" = NOW() WHERE "productId" = $1
+                UPDATE product_variant SET "deletedAt" = NOW(), enabled = false WHERE "productId" = $1
             `, [id]).catch(() => null);
             await this.connection.rawConnection.query(`
                 UPDATE product SET "deletedAt" = NOW(), enabled = false WHERE id = $1
             `, [id]).catch(() => null);
+            await this.optionGroupGovernanceService.cleanupOrphanedOptionsForProduct(adminCtx, id).catch(() => null);
         } else {
             // Clear direct vendor ownership on the product if set to this vendor so it stays in central Ahizan catalog
             await this.connection.rawConnection.query(`
@@ -2296,8 +2384,8 @@ export class VendorShopResolver {
 
         return { 
             result: 'DELETED', 
-            message: isDraft 
-                ? 'Brouillon supprimé avec succès' 
+            message: isUnpublished 
+                ? 'Produit supprimé avec succès' 
                 : 'Vos offres et déclinaisons pour ce produit ont été retirées avec succès' 
         };
     }
@@ -2305,13 +2393,17 @@ export class VendorShopResolver {
     /**
      * Enforce SKU uniqueness before database write
      */
-    private async validateSkuUniqueness(ctx: RequestContext, sku?: string, excludeVariantId?: any): Promise<void> {
+    private async validateSkuUniqueness(ctx: RequestContext, sku?: string, excludeVariantId?: any, excludeProductId?: any): Promise<void> {
         if (!sku) return;
         const qb = this.connection.getRepository(ctx, ProductVariant)
             .createQueryBuilder('pv')
-            .where('pv.sku = :sku', { sku });
+            .where('pv.sku = :sku', { sku })
+            .andWhere('pv.deletedAt IS NULL');
         if (excludeVariantId) {
             qb.andWhere('pv.id != :id', { id: excludeVariantId });
+        }
+        if (excludeProductId) {
+            qb.andWhere('pv.productId != :excludeProductId', { excludeProductId: Number(excludeProductId) });
         }
         const existing = await qb.getOne();
         if (existing) {

@@ -3,6 +3,8 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { GET_COLLECTIONS, GET_CMS_COLLECTIONS_TREE, ADMIN_SYNC_PRODUCT_VARIANT_NAMES } from './queries';
 import { AIProductAssistantModal } from './ai-product-assistant-modal';
 import { CategoryTreeSelector, expandIdsWithAncestors } from './category-tree-selector';
+import { CategoryProposalBanner } from './category-proposal-banner';
+import { OptionGovernanceComponent } from './option-governance';
 import { AhizanAIChatDrawer } from './ai-chat-drawer';
 
 // --- Interfaces ---
@@ -1172,7 +1174,7 @@ export function ProductListComponent() {
     const formatPrice = (val?: number | null) => (val ? `${Math.round(val).toLocaleString('fr-FR')} FCFA` : '0 FCFA');
 
     // Active View Tab: 'all' | 'official' | 'vendor_proposals' | 'pending' | 'unvalidated_variants' | 'settings'
-    const [activeTab, setActiveTab] = useState<'all' | 'official' | 'vendor_proposals' | 'pending' | 'unvalidated_variants' | 'settings'>('official');
+    const [activeTab, setActiveTab] = useState<'all' | 'official' | 'vendor_proposals' | 'pending' | 'unvalidated_variants' | 'options_governance' | 'settings'>('official');
 
     // Search, Filters & Sorting
     const [searchTerm, setSearchTerm] = useState('');
@@ -1343,7 +1345,7 @@ export function ProductListComponent() {
         queryFn: () => fetchGraphQL(GET_COLLECTIONS, { options: { take: 200 } }),
     });
 
-    const { data: cmsTreeData } = useQuery({
+    const { data: cmsTreeData, refetch: refetchCmsTree } = useQuery({
         queryKey: ['cmsCollectionsTree'],
         queryFn: () => fetchGraphQL(GET_CMS_COLLECTIONS_TREE),
     });
@@ -1929,13 +1931,15 @@ export function ProductListComponent() {
                             });
                         }
                     }
-                    if (!data.targetVariantIdToMerge && data.variantOptionUpdates && data.variantOptionUpdates.length > 0) {
-                        for (const upd of data.variantOptionUpdates) {
-                            if (upd.options.length > 0) {
-                                await fetchGraphQL(ADMIN_CONFIGURE_VARIANT_OPTIONS, {
-                                    variantId: upd.variantId,
-                                    options: upd.options,
-                                }).catch(() => null);
+                    if (!data.targetVariantIdToMerge) {
+                        if (data.variantOptionUpdates && data.variantOptionUpdates.length > 0) {
+                            for (const upd of data.variantOptionUpdates) {
+                                if (upd.options.length > 0) {
+                                    await fetchGraphQL(ADMIN_CONFIGURE_VARIANT_OPTIONS, {
+                                        variantId: upd.variantId,
+                                        options: upd.options,
+                                    }).catch(() => null);
+                                }
                             }
                         }
                         await fetchGraphQL(ADMIN_SYNC_PRODUCT_VARIANT_NAMES, { productId: String(targetProd.id) }).catch(() => null);
@@ -2788,6 +2792,18 @@ export function ProductListComponent() {
                         )}
                     </button>
                     <button
+                        onClick={() => handleTabChange('options_governance')}
+                        style={{
+                            padding: '8px 16px', borderRadius: '8px', border: 'none', fontSize: '12px', fontWeight: 700, cursor: 'pointer',
+                            background: activeTab === 'options_governance' ? '#0f172a' : 'transparent',
+                            color: activeTab === 'options_governance' ? '#ffffff' : '#64748b',
+                            boxShadow: activeTab === 'options_governance' ? '0 1px 3px rgba(0,0,0,0.1)' : 'none',
+                            transition: 'all 0.15s',
+                        }}
+                    >
+                        🧩 Gestion d&apos;options
+                    </button>
+                    <button
                         onClick={() => handleTabChange('settings')}
                         style={{
                             padding: '8px 16px', borderRadius: '8px', border: 'none', fontSize: '12px', fontWeight: 700, cursor: 'pointer',
@@ -2830,6 +2846,12 @@ export function ProductListComponent() {
                     <div style={{ fontSize: '11px', color: '#64748b', fontWeight: 600, marginTop: '2px' }}>Seuil minimal de stock par offre</div>
                 </div>
             </div>
+
+            {activeTab === 'options_governance' && (
+                <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '16px', marginBottom: '24px', boxShadow: '0 1px 3px rgba(0,0,0,0.03)' }}>
+                    <OptionGovernanceComponent />
+                </div>
+            )}
 
             {/* ── 3. TAB CONTENT: SETTINGS TAB ── */}
             {activeTab === 'settings' && (
@@ -2899,7 +2921,7 @@ export function ProductListComponent() {
             )}
 
             {/* ── 4. SEARCH & FILTER TOOLBAR ── */}
-            {activeTab !== 'settings' && (
+            {activeTab !== 'settings' && activeTab !== 'options_governance' && (
                 <>
                     <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '14px', padding: '14px', marginBottom: '12px', display: 'flex', flexWrap: 'wrap', gap: '10px', alignItems: 'center', boxShadow: '0 1px 2px rgba(0,0,0,0.02)' }}>
                         {/* Search Input */}
@@ -3117,7 +3139,7 @@ export function ProductListComponent() {
             )}
 
             {/* ── 5. PRODUCTS MASTER-DETAIL TABLE ── */}
-            {activeTab !== 'settings' && (
+            {activeTab !== 'settings' && activeTab !== 'options_governance' && (
                 <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '16px', overflow: 'hidden', boxShadow: '0 1px 3px rgba(0,0,0,0.03)' }}>
                     {isLoadingProducts ? (
                         <div style={{ padding: '50px', textAlign: 'center', color: '#64748b', fontSize: '13px', fontWeight: 600 }}>
@@ -4135,6 +4157,21 @@ export function ProductListComponent() {
                                                     style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '13px' }}
                                                 />
                                             </div>
+
+                                            <CategoryProposalBanner
+                                                productId={reviewProduct?.id}
+                                                collectionTree={reviewCollectionTree}
+                                                currentSelectedIds={officialCollectionIds}
+                                                onResolved={async (action, colId) => {
+                                                    if (action === 'CREATE_AND_APPROVE' && colId) {
+                                                        const refreshed = await refetchCmsTree().catch(() => null);
+                                                        const freshTree = refreshed?.data?.cmsCollectionsTree || reviewCollectionTree;
+                                                        setOfficialCollectionIds(expandIdsWithAncestors(freshTree, [colId]));
+                                                    } else if (action === 'MAP_TO_EXISTING' && colId) {
+                                                        setOfficialCollectionIds(expandIdsWithAncestors(reviewCollectionTree, [colId]));
+                                                    }
+                                                }}
+                                            />
 
                                             <CategoryTreeSelector
                                                 collectionTree={reviewCollectionTree}
@@ -5175,19 +5212,59 @@ export function ProductListComponent() {
                                 onChangeSelectedIds={nextIds => setEditFormData({ ...editFormData, collectionIds: nextIds })}
                             />
 
-                            {/* Option Groups Summary */}
+                            {/* Option Groups Summary & Quick Governance */}
                             {editingProduct.optionGroups && editingProduct.optionGroups.length > 0 && (
                                 <div>
                                     <label style={{ fontSize: '11px', fontWeight: 800, textTransform: 'uppercase', color: '#334155', display: 'block', marginBottom: '6px' }}>
-                                        Groupes d'options disponibles pour ce produit :
+                                        Groupes d&apos;options du produit (transformer en officiel ou garder local) :
                                     </label>
-                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                                         {editingProduct.optionGroups.map((og) => (
-                                            <div key={og.id} style={{ padding: '8px 12px', borderRadius: '8px', background: '#f1f5f9', border: '1px solid #e2e8f0', fontSize: '12px' }}>
-                                                <strong style={{ color: '#0f172a' }}>{og.name} :</strong>{' '}
-                                                <span style={{ color: '#64748b' }}>
-                                                    {(og.options || []).map(o => o.name).join(', ') || 'Aucune option'}
-                                                </span>
+                                            <div key={og.id} style={{ padding: '10px 12px', borderRadius: '8px', background: '#f1f5f9', border: '1px solid #e2e8f0', fontSize: '12px', display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                                                <div>
+                                                    <strong style={{ color: '#0f172a' }}>{og.name} :</strong>{' '}
+                                                    <span style={{ color: '#64748b' }}>
+                                                        {(og.options || []).map(o => o.name).join(', ') || 'Aucune option'}
+                                                    </span>
+                                                </div>
+                                                <div style={{ display: 'flex', gap: '6px' }}>
+                                                    <button
+                                                        type="button"
+                                                        onClick={async () => {
+                                                            const corrected = window.prompt('Nom officiel pour la plateforme :', og.name);
+                                                            if (corrected === null) return;
+                                                            try {
+                                                                await fetchGraphQL(
+                                                                    `mutation($id: ID!, $correctedName: String, $collectionIds: [ID!]) { adminPromoteOptionToGlobal(entityType: "GROUP", id: $id, correctedName: $correctedName, collectionIds: $collectionIds) }`,
+                                                                    { id: og.id, correctedName: corrected, collectionIds: editFormData.collectionIds || [] }
+                                                                );
+                                                                alert(`🌟 "${corrected || og.name}" est maintenant Officiel Global !`);
+                                                            } catch (err: any) {
+                                                                alert(`Erreur : ${err?.message || 'inconnue'}`);
+                                                            }
+                                                        }}
+                                                        style={{ background: '#166534', color: '#ffffff', border: 'none', padding: '4px 10px', borderRadius: '6px', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
+                                                    >
+                                                        ★ Promouvoir Officiel
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        onClick={async () => {
+                                                            try {
+                                                                await fetchGraphQL(
+                                                                    `mutation($id: ID!) { adminApproveOptionLocal(entityType: "GROUP", id: $id, scope: "PRODUCT") }`,
+                                                                    { id: og.id }
+                                                                );
+                                                                alert(`✓ "${og.name}" conservé en local sur ce produit.`);
+                                                            } catch (err: any) {
+                                                                alert(`Erreur : ${err?.message || 'inconnue'}`);
+                                                            }
+                                                        }}
+                                                        style={{ background: '#ffffff', color: '#334155', border: '1px solid #cbd5e1', padding: '4px 10px', borderRadius: '6px', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
+                                                    >
+                                                        ✓ Garder local
+                                                    </button>
+                                                </div>
                                             </div>
                                         ))}
                                     </div>

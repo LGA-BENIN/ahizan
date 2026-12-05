@@ -4,7 +4,7 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import ImageUploader, { type UploadedAsset } from '@/components/ImageUploader';
 import ImageCropModal from '@/components/ImageCropModal';
-import { createProductAction, uploadFileAction } from '@/app/dashboard/products/actions';
+import { createProductAction, uploadFileAction, getMyOptionGroupsAction } from '@/app/dashboard/products/actions';
 import { query } from '@/lib/vendure/api';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -108,16 +108,44 @@ const SEARCH_OFFICIAL_PRODUCTS_QUERY = `
 `;
 
 const GET_GLOBAL_OPTION_GROUPS_QUERY = `
-  query GetGlobalOptionGroups {
-    getGlobalOptionGroups {
+  query GetGlobalOptionGroups($collectionId: ID, $includeVendorScope: Boolean) {
+    getGlobalOptionGroups(collectionId: $collectionId, includeVendorScope: $includeVendorScope) {
       id
       code
       name
+      scope
+      moderationStatus
       options {
         id
         code
         name
+        scope
+        moderationStatus
       }
+    }
+  }
+`;
+
+const SUGGEST_OPTION_MATCHES_QUERY = `
+  query SuggestOptionMatches($query: String!, $groupId: ID) {
+    suggestOptionMatches(query: $query, groupId: $groupId) {
+      id
+      code
+      name
+      score
+      matchType
+    }
+  }
+`;
+
+const SUGGEST_CATEGORY_MATCHES_QUERY = `
+  query SuggestCategoryMatches($query: String!) {
+    suggestCategoryMatches(query: $query) {
+      id
+      name
+      slug
+      parentName
+      score
     }
   }
 `;
@@ -318,6 +346,29 @@ export default function CreateProductForm({
     const [selectedCategoryIds, setSelectedCategoryIds] = useState<string[]>(
         initialProduct?.collections?.map((c: any) => c.id) || []
     );
+    const [isProposingCategory, setIsProposingCategory] = useState<boolean>(
+        Boolean((initialProduct as any)?.customFields?.proposedCategoryName)
+    );
+    const [proposedCategoryName, setProposedCategoryName] = useState<string>(
+        (initialProduct as any)?.customFields?.proposedCategoryName || ''
+    );
+    const [proposedParentCollectionId, setProposedParentCollectionId] = useState<string>(
+        (initialProduct as any)?.customFields?.proposedParentCollectionId ? String((initialProduct as any).customFields.proposedParentCollectionId) : ''
+    );
+    const [categorySuggestions, setCategorySuggestions] = useState<Array<{ id: string; name: string; slug: string; parentName?: string; score: number }>>([]);
+
+    const flatCollectionsList = useMemo(() => {
+        const flat: Array<{ id: string; name: string }> = [];
+        const walk = (nodes: any[], prefix = '') => {
+            for (const n of nodes || []) {
+                const label = prefix ? `${prefix} > ${n.name}` : n.name;
+                flat.push({ id: String(n.id), name: label });
+                if (n.children?.length) walk(n.children, label);
+            }
+        };
+        walk(collectionTree || []);
+        return flat;
+    }, [collectionTree]);
     const [assets, setAssets] = useState<UploadedAsset[]>(
         initialProduct?.assets?.map((a: any) => ({ id: a.id, preview: a.preview })) || []
     );
@@ -332,14 +383,75 @@ export default function CreateProductForm({
     const [liveSuggestions, setLiveSuggestions] = useState<any[]>([]);
     const [isCheckingDuplicates, setIsCheckingDuplicates] = useState(false);
 
+    // Hydrate option groups and selected values from initialProduct (draft / pending / rejected edit)
+    const initialOptionState = useMemo(() => {
+        const groupMap = new Map<string, any>();
+        const valuesMap: Record<string, string[]> = {};
+        const selectedIds: string[] = [];
+
+        if (Array.isArray(initialProduct?.optionGroups)) {
+            for (const og of initialProduct.optionGroups) {
+                const gid = String(og.id);
+                if (!selectedIds.includes(gid)) selectedIds.push(gid);
+                groupMap.set(gid, {
+                    id: gid,
+                    code: og.code,
+                    name: og.name,
+                    scope: og.customFields?.scope || 'PRODUCT',
+                    moderationStatus: og.customFields?.moderationStatus || 'DRAFT',
+                    options: (og.options || []).map((o: any) => ({ id: String(o.id), code: o.code, name: o.name })),
+                });
+            }
+        }
+
+        if (Array.isArray(initialProduct?.variants)) {
+            for (const v of initialProduct.variants) {
+                for (const opt of v.options || []) {
+                    const gid = opt.group?.id ? String(opt.group.id) : null;
+                    if (!gid) continue;
+                    if (!selectedIds.includes(gid)) selectedIds.push(gid);
+                    if (!groupMap.has(gid) && opt.group) {
+                        groupMap.set(gid, {
+                            id: gid,
+                            code: opt.group.code,
+                            name: opt.group.name,
+                            scope: 'PRODUCT',
+                            options: [],
+                        });
+                    }
+                    if (!valuesMap[gid]) valuesMap[gid] = [];
+                    if (opt.name && !valuesMap[gid].includes(opt.name)) {
+                        valuesMap[gid].push(opt.name);
+                    }
+                }
+            }
+        }
+
+        return {
+            selectedIds,
+            valuesMap,
+            productGroups: Array.from(groupMap.values()),
+            hasMulti: selectedIds.length > 0 || Boolean(initialProduct?.variants && initialProduct.variants.length > 1),
+        };
+    }, [initialProduct]);
+
     // Options and Variants (Step 2 & 3)
-    const [hasMultipleVariants, setHasMultipleVariants] = useState(
-        Boolean(initialProduct?.variants && initialProduct.variants.length > 1)
-    );
-    const [globalOptionGroups, setGlobalOptionGroups] = useState<any[]>(DEFAULT_OPTION_GROUPS);
-    const [selectedStandardGroups, setSelectedStandardGroups] = useState<string[]>([]);
-    const [groupValuesMap, setGroupValuesMap] = useState<{ [key: string]: string[] }>({});
+    const [hasMultipleVariants, setHasMultipleVariants] = useState(initialOptionState.hasMulti);
+    const [globalOptionGroups, setGlobalOptionGroups] = useState<any[]>(() => {
+        const merged = [...DEFAULT_OPTION_GROUPS];
+        for (const pg of initialOptionState.productGroups) {
+            if (!merged.some(m => String(m.id) === String(pg.id))) merged.push(pg);
+        }
+        return merged;
+    });
+    const [selectedStandardGroups, setSelectedStandardGroups] = useState<string[]>(initialOptionState.selectedIds);
+    const [groupValuesMap, setGroupValuesMap] = useState<{ [key: string]: string[] }>(initialOptionState.valuesMap);
     const [newOptionValue, setNewOptionValue] = useState<{ [key: string]: string }>({});
+    const [showCreateCustomGroup, setShowCreateCustomGroup] = useState(false);
+    const [newCustomGroupName, setNewCustomGroupName] = useState('');
+    const [newCustomGroupScope, setNewCustomGroupScope] = useState<'PRODUCT' | 'VENDOR'>('VENDOR');
+    const [groupSuggestions, setGroupSuggestions] = useState<Array<{ id: string; code: string; name: string; score: number; matchType: string }>>([]);
+    const [valueSuggestionsByGroup, setValueSuggestionsByGroup] = useState<Record<string, Array<{ id: string; code: string; name: string; score: number; matchType: string }>>>({});
 
     // Variant rows (Step 3)
     const [variants, setVariants] = useState<VariantRow[]>(initialVariants);
@@ -658,21 +770,80 @@ export default function CreateProductForm({
         toast.info(`Déclinaison "${variantToDelete.name}" supprimée`);
     };
 
-    // Fetch global option groups from backend on mount
+    const realSelectedCategoryIds = useMemo(
+        () => selectedCategoryIds.filter(id => !String(id).startsWith('autre:')),
+        [selectedCategoryIds]
+    );
+
+    // Automatically derive parent category from the tree selection when proposing a new category
+    useEffect(() => {
+        if (isProposingCategory) {
+            const lastSelected = realSelectedCategoryIds[realSelectedCategoryIds.length - 1] || '';
+            setProposedParentCollectionId(lastSelected);
+        }
+    }, [isProposingCategory, realSelectedCategoryIds]);
+
+    // Fetch global + vendor option groups from backend (filtered by selected collection or proposed parent collection)
     useEffect(() => {
         const fetchGroups = async () => {
             try {
-                const res = await query(GET_GLOBAL_OPTION_GROUPS_QUERY, {});
-                const fetched = res.data?.getGlobalOptionGroups;
+                const primaryCollectionId = realSelectedCategoryIds[0] || (isProposingCategory && proposedParentCollectionId ? proposedParentCollectionId : undefined);
+                const res = await getMyOptionGroupsAction(primaryCollectionId);
+                const fetched = res.groups;
                 if (Array.isArray(fetched) && fetched.length > 0) {
-                    setGlobalOptionGroups(sortOptionGroupsByCanonicalOrder(fetched));
+                    setGlobalOptionGroups(prev => {
+                        const customLocal = prev.filter((g: any) => String(g.id).startsWith('custom_'));
+                        const merged = [...fetched];
+                        for (const pg of initialOptionState.productGroups) {
+                            if (!merged.some((m: any) => String(m.id) === String(pg.id))) {
+                                merged.push(pg);
+                            }
+                        }
+                        return sortOptionGroupsByCanonicalOrder([...merged, ...customLocal]);
+                    });
                 }
             } catch (err) {
                 console.error('[CreateProductForm] Failed to fetch option groups:', err);
             }
         };
         fetchGroups();
-    }, []);
+    }, [realSelectedCategoryIds, isProposingCategory, proposedParentCollectionId]);
+
+    // Live anti-duplicate suggestion when proposing a custom category
+    useEffect(() => {
+        const term = proposedCategoryName.trim();
+        if (!isProposingCategory || term.length < 2) {
+            setCategorySuggestions([]);
+            return;
+        }
+        const timer = setTimeout(async () => {
+            try {
+                const res = await query(SUGGEST_CATEGORY_MATCHES_QUERY, { query: term });
+                setCategorySuggestions(res.data?.suggestCategoryMatches || []);
+            } catch {
+                setCategorySuggestions([]);
+            }
+        }, 250);
+        return () => clearTimeout(timer);
+    }, [proposedCategoryName, isProposingCategory]);
+
+    // Live anti-duplicate suggestion when typing a custom option group name
+    useEffect(() => {
+        const term = newCustomGroupName.trim();
+        if (term.length < 2) {
+            setGroupSuggestions([]);
+            return;
+        }
+        const timer = setTimeout(async () => {
+            try {
+                const res = await query(SUGGEST_OPTION_MATCHES_QUERY, { query: term });
+                setGroupSuggestions(res.data?.suggestOptionMatches || []);
+            } catch {
+                setGroupSuggestions([]);
+            }
+        }, 250);
+        return () => clearTimeout(timer);
+    }, [newCustomGroupName]);
 
     // Live duplicate check when typing product name
     useEffect(() => {
@@ -725,11 +896,71 @@ export default function CreateProductForm({
     const handleAddCustomValueToGroup = (groupId: string) => {
         const val = (newOptionValue[groupId] || '').trim();
         if (!val) return;
-        setGroupValuesMap(prev => ({
-            ...prev,
-            [groupId]: [...(prev[groupId] || []), val]
-        }));
+        setGroupValuesMap(prev => {
+            const current = prev[groupId] || [];
+            if (current.some(v => v.toLowerCase() === val.toLowerCase())) return prev;
+            return {
+                ...prev,
+                [groupId]: [...current, val]
+            };
+        });
         setNewOptionValue(prev => ({ ...prev, [groupId]: '' }));
+        setValueSuggestionsByGroup(prev => ({ ...prev, [groupId]: [] }));
+    };
+
+    const handleNewOptionValueChange = (groupId: string, val: string) => {
+        setNewOptionValue(prev => ({ ...prev, [groupId]: val }));
+        const trimmed = val.trim();
+        if (trimmed.length < 2 || String(groupId).startsWith('custom_')) {
+            setValueSuggestionsByGroup(prev => ({ ...prev, [groupId]: [] }));
+            return;
+        }
+        query(SUGGEST_OPTION_MATCHES_QUERY, { query: trimmed, groupId })
+            .then(res => {
+                setValueSuggestionsByGroup(prev => ({
+                    ...prev,
+                    [groupId]: res.data?.suggestOptionMatches || [],
+                }));
+            })
+            .catch(() => {});
+    };
+
+    const handleCreateCustomOptionGroup = () => {
+        const cleanName = newCustomGroupName.trim();
+        if (!cleanName) return;
+        const norm = cleanName.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+
+        // Reuse existing group if already present in loaded list
+        const existing = globalOptionGroups.find((g: any) =>
+            g.name?.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '') === norm
+        );
+        if (existing) {
+            if (!selectedStandardGroups.includes(existing.id)) {
+                setSelectedStandardGroups(prev => [...prev, existing.id]);
+            }
+            toast.info(`Le groupe "${existing.name}" existe déjà et a été sélectionné.`);
+            setNewCustomGroupName('');
+            setShowCreateCustomGroup(false);
+            setGroupSuggestions([]);
+            return;
+        }
+
+        const slug = norm.replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '') || 'option';
+        const tempId = `custom_${slug}_${Date.now()}`;
+        const newGrp = {
+            id: tempId,
+            code: slug,
+            name: cleanName,
+            scope: newCustomGroupScope,
+            moderationStatus: 'DRAFT',
+            options: [],
+        };
+        setGlobalOptionGroups(prev => [...prev, newGrp]);
+        setSelectedStandardGroups(prev => [...prev, tempId]);
+        setNewCustomGroupName('');
+        setShowCreateCustomGroup(false);
+        setGroupSuggestions([]);
+        toast.success(`Groupe "${cleanName}" ajouté (${newCustomGroupScope === 'VENDOR' ? 'Ma boutique' : 'Ce produit'})`);
     };
 
     // Auto-generate variants from selected options with strict anti-permutation & anti-duplication
@@ -838,8 +1069,8 @@ export default function CreateProductForm({
                 toast.error("Veuillez renseigner le nom de l'article.");
                 return;
             }
-            if (selectedCategoryIds.length === 0) {
-                toast.error("Veuillez sélectionner au moins une catégorie.");
+            if (selectedCategoryIds.length === 0 && !(isProposingCategory && proposedCategoryName.trim().length > 0)) {
+                toast.error("Veuillez sélectionner au moins une catégorie ou proposer une nouvelle catégorie.");
                 return;
             }
             // Check deliveryTimeValue in advanced options
@@ -872,7 +1103,13 @@ export default function CreateProductForm({
             submitFormData.append('price', (variants[0]?.price || formData.price || 0).toString());
             submitFormData.append('stock', (variants[0]?.stock || formData.stock || 0).toString());
             submitFormData.append('sku', formData.sku.trim());
-            submitFormData.append('category', JSON.stringify(selectedCategoryIds));
+            submitFormData.append('category', JSON.stringify(realSelectedCategoryIds));
+            if (isProposingCategory && proposedCategoryName.trim()) {
+                submitFormData.append('proposedCategoryName', proposedCategoryName.trim());
+                if (proposedParentCollectionId) {
+                    submitFormData.append('proposedParentCollectionId', proposedParentCollectionId);
+                }
+            }
 
             // Gather all assets across product and variants
             const allAssetIds = new Set<string>();
@@ -905,6 +1142,7 @@ export default function CreateProductForm({
                                 id: group?.id || groupId,
                                 name: group?.name || 'Option',
                                 code: group?.code || group?.name?.toLowerCase()?.replace(/[^a-z0-9]+/g, '-') || 'option',
+                                scope: group?.scope || 'GLOBAL',
                                 values: groupValuesMap[groupId] || []
                             };
                         })
@@ -915,6 +1153,7 @@ export default function CreateProductForm({
             const optionGroupsPayload = activeGroupEntries.map(g => ({
                 name: g.name,
                 code: g.code,
+                scope: g.scope === 'GLOBAL' ? 'PRODUCT' : g.scope,
                 options: g.values.map(v => ({
                     name: v,
                     code: v.toLowerCase().replace(/[^a-z0-9]+/g, '-')
@@ -1163,7 +1402,13 @@ export default function CreateProductForm({
             submitFormData.append('price', (primaryPriceVariant?.price || 0).toString());
             submitFormData.append('stock', (primaryPriceVariant?.stock || 0).toString());
             submitFormData.append('sku', formData.sku.trim());
-            submitFormData.append('category', JSON.stringify(selectedCategoryIds));
+            submitFormData.append('category', JSON.stringify(realSelectedCategoryIds));
+            if (isProposingCategory && proposedCategoryName.trim()) {
+                submitFormData.append('proposedCategoryName', proposedCategoryName.trim());
+                if (proposedParentCollectionId) {
+                    submitFormData.append('proposedParentCollectionId', proposedParentCollectionId);
+                }
+            }
 
             const allAssetIds = new Set<string>();
             assets.forEach(a => allAssetIds.add(a.id));
@@ -1195,6 +1440,7 @@ export default function CreateProductForm({
                                 id: group?.id || groupId,
                                 name: group?.name || 'Option',
                                 code: group?.code || group?.name?.toLowerCase()?.replace(/[^a-z0-9]+/g, '-') || 'option',
+                                scope: group?.scope || 'GLOBAL',
                                 values: groupValuesMap[groupId] || []
                             };
                         })
@@ -1205,6 +1451,7 @@ export default function CreateProductForm({
             const optionGroupsPayload = activeGroupEntries.map(g => ({
                 name: g.name,
                 code: g.code,
+                scope: g.scope === 'GLOBAL' ? 'PRODUCT' : g.scope,
                 options: g.values.map(v => ({
                     name: v,
                     code: v.toLowerCase().replace(/[^a-z0-9]+/g, '-')
@@ -1349,7 +1596,7 @@ export default function CreateProductForm({
                         />
                     </div>
 
-                    <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-4 border-t border-border">
+                    <div className="sticky bottom-0 z-30 flex flex-col sm:flex-row items-center justify-between gap-3 py-3 px-4 -mx-4 sm:px-6 sm:-mx-6 bg-card/95 backdrop-blur-md border-t border-border shadow-[0_-4px_16px_rgba(0,0,0,0.08)] rounded-b-2xl">
                         <Button
                             type="button"
                             variant="outline"
@@ -1481,6 +1728,20 @@ export default function CreateProductForm({
                             collectionTree={collectionTree}
                             selectedIds={selectedCategoryIds}
                             onChange={setSelectedCategoryIds}
+                            isProposingCategory={isProposingCategory}
+                            onToggleProposeCategory={setIsProposingCategory}
+                            proposedCategoryName={proposedCategoryName}
+                            onProposedCategoryNameChange={setProposedCategoryName}
+                            categorySuggestions={categorySuggestions}
+                            onSelectSuggestedCategory={(id, name) => {
+                                if (!selectedCategoryIds.includes(id)) {
+                                    setSelectedCategoryIds(prev => [...prev, id]);
+                                }
+                                setIsProposingCategory(false);
+                                setProposedCategoryName('');
+                                setCategorySuggestions([]);
+                                toast.success(`Catégorie "${name}" sélectionnée.`);
+                            }}
                         />
                     </div>
 
@@ -1522,26 +1783,105 @@ export default function CreateProductForm({
 
                         {hasMultipleVariants && (
                             <div className="space-y-4 p-4 rounded-xl bg-muted/20 border border-border animate-in fade-in duration-300">
-                                <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                                    Choisissez les groupes d'options :
+                                <Label className="block text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                                    Choisissez les groupes d&apos;options :
                                 </Label>
+
                                 <div className="flex flex-wrap gap-2">
                                     {globalOptionGroups.map((grp) => {
                                         const isSelected = selectedStandardGroups.includes(grp.id);
+                                        const isScoped = grp.scope && grp.scope !== 'GLOBAL';
                                         return (
                                             <button
                                                 key={grp.id}
                                                 type="button"
                                                 onClick={() => handleToggleStandardGroup(grp.id)}
                                                 className={cn(
-                                                    "px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer",
+                                                    "px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer flex items-center gap-1.5",
                                                     isSelected ? "bg-primary text-primary-foreground border-primary shadow-sm" : "bg-card border-border hover:bg-muted text-foreground"
                                                 )}
                                             >
-                                                {grp.name} {isSelected && "✓"}
+                                                <span>{grp.name}</span>
+                                                {isScoped && (
+                                                    <span className={cn(
+                                                        "text-[9px] px-1.5 py-0.2 rounded-full font-semibold",
+                                                        isSelected ? "bg-primary-foreground/20 text-primary-foreground" : "bg-muted text-muted-foreground"
+                                                    )}>
+                                                        {grp.scope === 'VENDOR' ? 'Boutique' : 'Produit'}
+                                                    </span>
+                                                )}
+                                                {isSelected && <span>✓</span>}
                                             </button>
                                         );
                                     })}
+                                </div>
+
+                                <div className="pt-1 border-t border-border/50 space-y-2.5">
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        onClick={() => setShowCreateCustomGroup(v => !v)}
+                                        className="h-8 px-3.5 text-xs font-bold rounded-xl bg-primary text-primary-foreground hover:bg-primary/90 shadow-xs cursor-pointer"
+                                    >
+                                        <Plus className="w-3.5 h-3.5 mr-1.5" /> Créer un groupe d&apos;options
+                                    </Button>
+
+                                    {showCreateCustomGroup && (
+                                        <div className="p-3 rounded-xl bg-card border border-primary/30 space-y-2.5">
+                                            <div className="flex flex-col sm:flex-row gap-2">
+                                                <Input
+                                                    placeholder="Ex: Voltage, Longueur de câble, Saveur..."
+                                                    value={newCustomGroupName}
+                                                    onChange={(e) => setNewCustomGroupName(e.target.value)}
+                                                    onKeyDown={(e) => {
+                                                        if (e.key === 'Enter') {
+                                                            e.preventDefault();
+                                                            handleCreateCustomOptionGroup();
+                                                        }
+                                                    }}
+                                                    className="h-8 text-xs rounded-lg bg-background flex-1"
+                                                />
+                                                <select
+                                                    value={newCustomGroupScope}
+                                                    onChange={(e) => setNewCustomGroupScope(e.target.value as 'PRODUCT' | 'VENDOR')}
+                                                    className="h-8 px-2 text-xs rounded-lg border border-border bg-background text-foreground"
+                                                >
+                                                    <option value="VENDOR">Ma boutique (réutilisable)</option>
+                                                    <option value="PRODUCT">Ce produit uniquement</option>
+                                                </select>
+                                                <Button
+                                                    type="button"
+                                                    size="sm"
+                                                    onClick={handleCreateCustomOptionGroup}
+                                                    className="h-8 px-3 text-xs font-bold rounded-lg cursor-pointer"
+                                                >
+                                                    Ajouter
+                                                </Button>
+                                            </div>
+                                            {groupSuggestions.length > 0 && (
+                                                <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                                                    <span className="text-amber-600 font-semibold">Vouliez-vous dire :</span>
+                                                    {groupSuggestions.map((s) => (
+                                                        <button
+                                                            key={s.id}
+                                                            type="button"
+                                                            onClick={() => {
+                                                                if (!selectedStandardGroups.includes(s.id)) {
+                                                                    setSelectedStandardGroups(prev => [...prev, s.id]);
+                                                                }
+                                                                setNewCustomGroupName('');
+                                                                setShowCreateCustomGroup(false);
+                                                                setGroupSuggestions([]);
+                                                            }}
+                                                            className="px-2 py-0.5 rounded-md bg-amber-500/10 text-amber-700 border border-amber-500/30 font-semibold hover:bg-amber-500/20 cursor-pointer"
+                                                        >
+                                                            {s.name} (Officiel)
+                                                        </button>
+                                                    ))}
+                                                </div>
+                                            )}
+                                        </div>
+                                    )}
                                 </div>
 
                                 {/* Options values picker */}
@@ -1549,37 +1889,54 @@ export default function CreateProductForm({
                                     const grp = globalOptionGroups.find(g => g.id === groupId);
                                     if (!grp) return null;
                                     const selectedValues = groupValuesMap[groupId] || [];
+                                    const customAddedValues = selectedValues.filter(
+                                        (val) => !(grp.options || []).some((o: any) => o.name.toLowerCase() === val.toLowerCase())
+                                    );
                                     return (
                                         <div key={groupId} className="p-3 rounded-xl bg-card border border-border space-y-2">
                                             <div className="flex items-center justify-between">
                                                 <span className="text-xs font-bold text-foreground uppercase tracking-wider">{grp.name} :</span>
                                                 <span className="text-[10px] text-muted-foreground">{selectedValues.length} sélectionnée(s)</span>
                                             </div>
-                                            <div className="flex flex-wrap gap-1.5">
-                                                {grp.options?.map((opt: any) => {
-                                                    const isChecked = selectedValues.includes(opt.name);
-                                                    return (
+                                            {(grp.options?.length > 0 || customAddedValues.length > 0) && (
+                                                <div className="flex flex-wrap gap-1.5">
+                                                    {grp.options?.map((opt: any) => {
+                                                        const isChecked = selectedValues.includes(opt.name);
+                                                        return (
+                                                            <button
+                                                                key={opt.id}
+                                                                type="button"
+                                                                onClick={() => handleToggleOptionValue(groupId, opt.name)}
+                                                                className={cn(
+                                                                    "px-2.5 py-1 rounded-lg text-xs font-semibold border transition-all cursor-pointer",
+                                                                    isChecked ? "bg-primary/20 text-primary border-primary font-bold" : "bg-muted/40 border-border text-foreground hover:bg-muted"
+                                                                )}
+                                                            >
+                                                                {opt.name}
+                                                            </button>
+                                                        );
+                                                    })}
+                                                    {customAddedValues.map((customVal) => (
                                                         <button
-                                                            key={opt.id}
+                                                            key={`custom_${customVal}`}
                                                             type="button"
-                                                            onClick={() => handleToggleOptionValue(groupId, opt.name)}
-                                                            className={cn(
-                                                                "px-2.5 py-1 rounded-lg text-xs font-semibold border transition-all cursor-pointer",
-                                                                isChecked ? "bg-primary/20 text-primary border-primary font-bold" : "bg-muted/40 border-border text-foreground hover:bg-muted"
-                                                            )}
+                                                            onClick={() => handleToggleOptionValue(groupId, customVal)}
+                                                            title="Cliquer pour retirer"
+                                                            className="px-2.5 py-1 rounded-lg text-xs font-bold border transition-all cursor-pointer bg-primary/20 text-primary border-primary flex items-center gap-1"
                                                         >
-                                                            {opt.name}
+                                                            <span>{customVal}</span>
+                                                            <span className="text-[10px] opacity-75">×</span>
                                                         </button>
-                                                    );
-                                                })}
-                                            </div>
+                                                    ))}
+                                                </div>
+                                            )}
 
                                             {/* Add custom value */}
                                             <div className="flex gap-2 pt-1">
                                                 <Input
                                                     placeholder={`Ajouter une autre ${grp.name.toLowerCase()}...`}
                                                     value={newOptionValue[groupId] || ''}
-                                                    onChange={(e) => setNewOptionValue(prev => ({ ...prev, [groupId]: e.target.value }))}
+                                                    onChange={(e) => handleNewOptionValueChange(groupId, e.target.value)}
                                                     onKeyDown={(e) => {
                                                         if (e.key === 'Enter') {
                                                             e.preventDefault();
@@ -1598,6 +1955,27 @@ export default function CreateProductForm({
                                                     <Plus className="w-3.5 h-3.5 mr-1" /> Ajouter
                                                 </Button>
                                             </div>
+                                            {(valueSuggestionsByGroup[groupId] || []).length > 0 && (
+                                                <div className="flex flex-wrap items-center gap-1.5 text-[11px] pt-1">
+                                                    <span className="text-amber-600 font-semibold">Vouliez-vous dire :</span>
+                                                    {(valueSuggestionsByGroup[groupId] || []).map((s) => (
+                                                        <button
+                                                            key={s.id}
+                                                            type="button"
+                                                            onClick={() => {
+                                                                if (!selectedValues.includes(s.name)) {
+                                                                    handleToggleOptionValue(groupId, s.name);
+                                                                }
+                                                                setNewOptionValue(prev => ({ ...prev, [groupId]: '' }));
+                                                                setValueSuggestionsByGroup(prev => ({ ...prev, [groupId]: [] }));
+                                                            }}
+                                                            className="px-2 py-0.5 rounded-md bg-amber-500/10 text-amber-700 border border-amber-500/30 font-semibold hover:bg-amber-500/20 cursor-pointer"
+                                                        >
+                                                            {s.name}
+                                                        </button>
+                                                    ))}
+                                                </div>
+                                            )}
                                         </div>
                                     );
                                 })}
@@ -1659,7 +2037,7 @@ export default function CreateProductForm({
                     </div>
 
                     {/* Navigation Buttons */}
-                    <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-4 border-t border-border">
+                    <div className="sticky bottom-0 z-30 flex flex-col sm:flex-row items-center justify-between gap-3 py-3 px-4 -mx-4 sm:px-6 sm:-mx-6 bg-card/95 backdrop-blur-md border-t border-border shadow-[0_-4px_16px_rgba(0,0,0,0.08)] rounded-b-2xl">
                         <Button
                             type="button"
                             variant="outline"
@@ -2290,7 +2668,7 @@ export default function CreateProductForm({
                     </div>
 
                     {/* ACTION BUTTONS DIRECTLY UNDER THE BOX */}
-                    <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-3 border-t border-border">
+                    <div className="sticky bottom-0 z-30 flex flex-col sm:flex-row items-center justify-between gap-3 py-3 px-4 -mx-4 sm:px-6 sm:-mx-6 bg-card/95 backdrop-blur-md border-t border-border shadow-[0_-4px_16px_rgba(0,0,0,0.08)] rounded-b-2xl">
                         <Button
                             type="button"
                             variant="outline"

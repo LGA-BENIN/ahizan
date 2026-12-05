@@ -174,6 +174,32 @@ export class AhizanAIProxyController {
         }
     }
 
+    @Post('settings/models')
+    async saveSettingsModels(@Body() payload: any, @Req() req: Request, @Res() res: Response) {
+        try {
+            const authToken = extractAuthToken(req);
+            const { status, json } = await forwardToAIService('/api/settings/models', 'POST', payload, authToken);
+            return res.status(status).json(json);
+        } catch (err: any) {
+            return res.status(HttpStatus.INTERNAL_SERVER_ERROR).json({
+                error: err.message || 'Settings update failed'
+            });
+        }
+    }
+
+    @Post('settings/models/test')
+    async testSettingsModel(@Body() payload: any, @Req() req: Request, @Res() res: Response) {
+        try {
+            const authToken = extractAuthToken(req);
+            const { status, json } = await forwardToAIService('/api/settings/models/test', 'POST', payload, authToken);
+            return res.status(status).json(json);
+        } catch (err: any) {
+            return res.status(HttpStatus.INTERNAL_SERVER_ERROR).json({
+                error: err.message || 'Model test failed'
+            });
+        }
+    }
+
     @Get('config/dashboard-model')
     async getDashboardModelConfig(@Req() req: Request, @Res() res: Response) {
         try {

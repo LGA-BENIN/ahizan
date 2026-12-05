@@ -224,6 +224,18 @@ class AhizanAIClient {
     }
   }
 
+  async getModelSettings(): Promise<{ settings: any; models: ModelInfo[] }> {
+    return await this.get<{ settings: any; models: ModelInfo[] }>('/settings/models');
+  }
+
+  async saveModelSettings(payload: any): Promise<{ success: boolean; message?: string; settings: any; models: ModelInfo[] }> {
+    return await this.post<{ success: boolean; message?: string; settings: any; models: ModelInfo[] }>('/settings/models', payload);
+  }
+
+  async testModelConnection(payload: { modelId?: string; provider?: string; apiKey?: string; baseURL?: string }): Promise<{ valid: boolean; error?: string; latencyMs?: number }> {
+    return await this.post<{ valid: boolean; error?: string; latencyMs?: number }>('/settings/models/test', payload);
+  }
+
   async listConversations(): Promise<ConversationItem[]> {
     try {
       const res = await this.get<{ conversations: ConversationItem[] }>('/conversations');

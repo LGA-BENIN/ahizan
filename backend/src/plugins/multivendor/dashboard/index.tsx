@@ -13,6 +13,7 @@ import { VendorSelector } from './vendor-selector';
 import { SuivreDiscussionsComponent } from './suivre-discussions';
 import { EmployeeRolesManagementComponent } from './employee-roles-management';
 import { AhizanAIHubComponent } from './ai-hub';
+import { OptionGovernanceComponent } from './option-governance';
 
 const queryClient = new QueryClient({
     defaultOptions: {
@@ -186,6 +187,20 @@ export default defineDashboardExtension({
         {
             path: 'extensions/roles-employees',
             component: withQueryClient(EmployeeRolesManagementComponent),
+        },
+        {
+            path: 'option-governance',
+            component: withQueryClient(OptionGovernanceComponent),
+            navMenuItem: {
+                id: 'option-governance',
+                title: 'Gouvernance Options',
+                sectionId: 'marketplace',
+                url: '/option-governance',
+            },
+        },
+        {
+            path: 'extensions/option-governance',
+            component: withQueryClient(OptionGovernanceComponent),
         },
     ],
     navSections: [

@@ -16,6 +16,8 @@ import { ChatService } from './service/chat.service';
 import { SellerOfferService } from './service/seller-offer.service';
 import { ReplacementEngineService } from './service/replacement-engine.service';
 import { AiNormalizerService } from './service/ai-normalizer.service';
+import { OptionGroupGovernanceService } from './service/option-group-governance.service';
+import { CategoryGovernanceService } from './service/category-governance.service';
 import { adminApiExtensions, shopApiExtensions, commonApiExtensions } from './api/api-extensions';
 import { VendorResolver, VendorAdminResolver, WithdrawalRequestEntityResolver } from './api/vendor.resolver';
 import { VendorShopResolver, ProductVariantShopResolver, SellerOfferEntityResolver, ProductShopResolver } from './api/vendor-shop.resolver';
@@ -69,6 +71,8 @@ import { AhizanAIProxyController } from './api/ahizan-ai.controller';
         SellerOfferService,
         ReplacementEngineService,
         AiNormalizerService,
+        OptionGroupGovernanceService,
+        CategoryGovernanceService,
         LogisticsHubService,
         SettlementService,
     ],
@@ -210,6 +214,38 @@ ${shopApiExtensions}
             nullable: true,
             defaultValue: false,
             label: [{ languageCode: 'fr' as any, value: 'Normalisé par IA' }],
+        });
+
+        pushUnique(config.customFields.Product, {
+            name: 'proposedCategoryName',
+            type: 'string',
+            public: true,
+            nullable: true,
+            label: [{ languageCode: 'fr' as any, value: 'Catégorie proposée par le vendeur' }],
+        });
+
+        pushUnique(config.customFields.Product, {
+            name: 'proposedParentCollectionId',
+            type: 'int',
+            public: true,
+            nullable: true,
+            label: [{ languageCode: 'fr' as any, value: 'ID Catégorie parente proposée' }],
+        });
+
+        pushUnique(config.customFields.Product, {
+            name: 'categoryProposalStatus',
+            type: 'string',
+            public: true,
+            nullable: true,
+            defaultValue: 'NONE',
+            options: [
+                { value: 'NONE' },
+                { value: 'PENDING' },
+                { value: 'APPROVED' },
+                { value: 'MAPPED' },
+                { value: 'REJECTED' },
+            ],
+            label: [{ languageCode: 'fr' as any, value: 'Statut proposition catégorie' }],
         });
 
         // ---------------------------
@@ -359,6 +395,88 @@ ${shopApiExtensions}
         });
 
         // ---------------------------
+        // OPTION GROUP & OPTION GOVERNANCE CUSTOM FIELDS
+        // ---------------------------
+        if (!config.customFields.ProductOptionGroup) {
+            config.customFields.ProductOptionGroup = [];
+        }
+        if (!config.customFields.ProductOption) {
+            config.customFields.ProductOption = [];
+        }
+
+        const optionGovernanceFields = [
+            {
+                name: 'scope',
+                type: 'string',
+                public: true,
+                nullable: true,
+                defaultValue: 'GLOBAL',
+                options: [
+                    { value: 'GLOBAL' },
+                    { value: 'VENDOR' },
+                    { value: 'PRODUCT' },
+                ],
+                label: [{ languageCode: 'fr' as any, value: 'Portée de visibilité' }],
+            },
+            {
+                name: 'moderationStatus',
+                type: 'string',
+                public: true,
+                nullable: true,
+                defaultValue: 'APPROVED',
+                options: [
+                    { value: 'DRAFT' },
+                    { value: 'PENDING' },
+                    { value: 'APPROVED' },
+                    { value: 'REJECTED' },
+                ],
+                label: [{ languageCode: 'fr' as any, value: 'Statut de modération' }],
+            },
+            {
+                name: 'createdByVendorId',
+                type: 'int',
+                public: true,
+                nullable: true,
+                label: [{ languageCode: 'fr' as any, value: 'ID Vendeur créateur' }],
+            },
+            {
+                name: 'sourceProductId',
+                type: 'int',
+                public: true,
+                nullable: true,
+                label: [{ languageCode: 'fr' as any, value: 'ID Produit source' }],
+            },
+            {
+                name: 'aliases',
+                type: 'string',
+                list: true,
+                public: true,
+                nullable: true,
+                label: [{ languageCode: 'fr' as any, value: 'Alias et variantes orthographiques' }],
+            },
+            {
+                name: 'mergedIntoId',
+                type: 'int',
+                public: false,
+                nullable: true,
+                label: [{ languageCode: 'fr' as any, value: 'Fusionné vers ID' }],
+            },
+            {
+                name: 'allowedVendorIds',
+                type: 'string',
+                list: true,
+                public: true,
+                nullable: true,
+                label: [{ languageCode: 'fr' as any, value: 'IDs Vendeurs autorisés (portée VENDOR)' }],
+            },
+        ];
+
+        for (const f of optionGovernanceFields) {
+            pushUnique(config.customFields.ProductOptionGroup, f);
+            pushUnique(config.customFields.ProductOption, f);
+        }
+
+        // ---------------------------
         // PERMISSIONS SAFE INIT
         // ---------------------------
 
@@ -506,6 +624,32 @@ export class MultivendorPlugin implements OnApplicationBootstrap {
     }
 
     async onApplicationBootstrap() {
+        try {
+            await this.connection.rawConnection.query(`
+                ALTER TABLE product_option_group ADD COLUMN IF NOT EXISTS "customFieldsScope" character varying DEFAULT 'GLOBAL';
+                ALTER TABLE product_option_group ADD COLUMN IF NOT EXISTS "customFieldsModerationstatus" character varying DEFAULT 'APPROVED';
+                ALTER TABLE product_option_group ADD COLUMN IF NOT EXISTS "customFieldsCreatedbyvendorid" integer;
+                ALTER TABLE product_option_group ADD COLUMN IF NOT EXISTS "customFieldsSourceproductid" integer;
+                ALTER TABLE product_option_group ADD COLUMN IF NOT EXISTS "customFieldsAliases" text;
+                ALTER TABLE product_option_group ADD COLUMN IF NOT EXISTS "customFieldsMergedintoid" integer;
+                ALTER TABLE product_option_group ADD COLUMN IF NOT EXISTS "customFieldsAllowedvendorids" text;
+
+                ALTER TABLE product_option ADD COLUMN IF NOT EXISTS "customFieldsScope" character varying DEFAULT 'GLOBAL';
+                ALTER TABLE product_option ADD COLUMN IF NOT EXISTS "customFieldsModerationstatus" character varying DEFAULT 'APPROVED';
+                ALTER TABLE product_option ADD COLUMN IF NOT EXISTS "customFieldsCreatedbyvendorid" integer;
+                ALTER TABLE product_option ADD COLUMN IF NOT EXISTS "customFieldsSourceproductid" integer;
+                ALTER TABLE product_option ADD COLUMN IF NOT EXISTS "customFieldsAliases" text;
+                ALTER TABLE product_option ADD COLUMN IF NOT EXISTS "customFieldsMergedintoid" integer;
+                ALTER TABLE product_option ADD COLUMN IF NOT EXISTS "customFieldsAllowedvendorids" text;
+
+                ALTER TABLE product ADD COLUMN IF NOT EXISTS "customFieldsProposedcategoryname" character varying;
+                ALTER TABLE product ADD COLUMN IF NOT EXISTS "customFieldsProposedparentcollectionid" integer;
+                ALTER TABLE product ADD COLUMN IF NOT EXISTS "customFieldsCategoryproposalstatus" character varying DEFAULT 'NONE';
+            `);
+        } catch (err) {
+            console.warn('[MultivendorPlugin] Option governance columns check:', (err as any)?.message);
+        }
+
         try {
             await this.connection.rawConnection.query(`
                 CREATE OR REPLACE FUNCTION ignore_duplicate_order_channels()

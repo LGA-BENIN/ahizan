@@ -9,7 +9,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
-import { uploadFileAction, tagProductWithVariantOffersAction } from '@/app/dashboard/products/actions';
+import { uploadFileAction, tagProductWithVariantOffersAction, getMyOptionGroupsAction } from '@/app/dashboard/products/actions';
 import ImageCropModal from '@/components/ImageCropModal';
 import { priceToSubunit } from '@/lib/format';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -143,15 +143,19 @@ const GET_PRODUCT_DETAIL_QUERY = `
 
 // Global platform option groups
 const GET_GLOBAL_OPTION_GROUPS_QUERY = `
-  query GetGlobalOptionGroups {
-    getGlobalOptionGroups {
+  query GetGlobalOptionGroups($collectionId: ID, $includeVendorScope: Boolean) {
+    getGlobalOptionGroups(collectionId: $collectionId, includeVendorScope: $includeVendorScope) {
       id
       code
       name
+      scope
+      moderationStatus
       options {
         id
         code
         name
+        scope
+        moderationStatus
       }
     }
   }
@@ -444,11 +448,12 @@ function AffiliateProductPageContent({ initialSelectedProduct, initialSearchTerm
         toast.info(`${count} déclinaison(s) supprimée(s) !`);
     };
 
-    // Fetch Global Option Groups
+    // Fetch Global Option Groups (filtered by selected product's primary collection if loaded)
     useEffect(() => {
         const fetchGlobalGroups = async () => {
             try {
-                const res = await query(GET_GLOBAL_OPTION_GROUPS_QUERY, {});
+                const collId = productDetails?.collections?.[0]?.id || undefined;
+                const res: any = { data: { getGlobalOptionGroups: (await getMyOptionGroupsAction(collId)).groups } };
                 if (res.data?.getGlobalOptionGroups) {
                     setGlobalOptionGroups(res.data.getGlobalOptionGroups);
                 }
@@ -457,7 +462,7 @@ function AffiliateProductPageContent({ initialSelectedProduct, initialSearchTerm
             }
         };
         fetchGlobalGroups();
-    }, []);
+    }, [productDetails?.collections]);
 
     // Local in-memory search cache to avoid hammering the backend on repeated keystrokes
     const searchCacheRef = useRef<Map<string, any[]>>(new Map());
@@ -1083,8 +1088,9 @@ function AffiliateProductPageContent({ initialSelectedProduct, initialSearchTerm
                     groupsToCreate.push({
                         name: cg.name.trim(),
                         code: cg.name.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
-                        options: (groupValuesMap[cg.id] || []).map(v => ({ name: v, code: v.toLowerCase().replace(/[^a-z0-9]+/g, '-') })),
-                    });
+                        scope: 'PRODUCT',
+                        options: (groupValuesMap[cg.id] || []).map(v => ({ name: v, code: v.toLowerCase().replace(/[^a-z0-9]+/g, '-'), scope: 'PRODUCT' })),
+                    } as any);
                 }
             }
 

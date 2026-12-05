@@ -68,6 +68,23 @@ export const GetMyVendorProductQuery = graphql(`
                 weight
                 width
                 height
+                proposedCategoryName
+                proposedParentCollectionId
+                categoryProposalStatus
+            }
+            optionGroups {
+                id
+                code
+                name
+                customFields {
+                    scope
+                    moderationStatus
+                }
+                options {
+                    id
+                    code
+                    name
+                }
             }
             collections {
                 id
@@ -99,6 +116,11 @@ export const GetMyVendorProductQuery = graphql(`
                     id
                     name
                     code
+                    group {
+                        id
+                        name
+                        code
+                    }
                 }
                 customFields {
                     compareAtPrice

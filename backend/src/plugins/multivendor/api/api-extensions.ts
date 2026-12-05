@@ -147,13 +147,33 @@ export const commonApiExtensions = `
         id: ID!
         code: String!
         name: String!
+        scope: String
+        moderationStatus: String
     }
 
     type GlobalOptionGroup {
         id: ID!
         code: String!
         name: String!
+        scope: String
+        moderationStatus: String
         options: [GlobalOptionValue!]!
+    }
+
+    type OptionSuggestion {
+        id: ID!
+        code: String!
+        name: String!
+        score: Int!
+        matchType: String!
+    }
+
+    type CategorySuggestion {
+        id: ID!
+        name: String!
+        slug: String!
+        parentName: String
+        score: Int!
     }
 
     input CreateVendorInput {
@@ -289,11 +309,13 @@ export const commonApiExtensions = `
     input CreateVendorOptionInput {
         name: String!
         code: String!
+        scope: String
     }
 
     input CreateVendorOptionGroupInput {
         name: String!
         code: String!
+        scope: String
         options: [CreateVendorOptionInput!]!
     }
 
@@ -334,6 +356,9 @@ export const commonApiExtensions = `
         condition: String
         isDraft: Boolean
         approvalStatus: String
+        proposedCategoryName: String
+        proposedParentCollectionId: ID
+        draftId: ID
     }
 
     input UpdateVendorProductInput {
@@ -359,6 +384,8 @@ export const commonApiExtensions = `
         condition: String
         isDraft: Boolean
         approvalStatus: String
+        proposedCategoryName: String
+        proposedParentCollectionId: ID
     }
 
     input UpdateVendorProductVariantInput {
@@ -723,7 +750,9 @@ export const shopApiExtensions = `
 
 
         # Global option groups (for variant configurator in seller portal, filtered by collection if provided)
-        getGlobalOptionGroups(collectionId: ID): [GlobalOptionGroup!]!
+        getGlobalOptionGroups(collectionId: ID, includeVendorScope: Boolean): [GlobalOptionGroup!]!
+        suggestOptionMatches(query: String!, groupId: ID): [OptionSuggestion!]!
+        suggestCategoryMatches(query: String!): [CategorySuggestion!]!
 
         # Email role checking (public — no auth required)
         checkEmailRoles(email: String!): EmailRolesResult!
@@ -842,12 +871,119 @@ export const adminApiExtensions = `
         sellerOffersForVariants(variantIds: [ID!]!): [SellerOffer!]!
         sellerOffersForProduct(productId: ID!): [SellerOffer!]!
         mySellerOffers: [SellerOffer!]!
-        getGlobalOptionGroups(collectionId: ID): [GlobalOptionGroup!]!
+        getGlobalOptionGroups(collectionId: ID, includeVendorScope: Boolean): [GlobalOptionGroup!]!
+        suggestOptionMatches(query: String!, groupId: ID): [OptionSuggestion!]!
+        suggestCategoryMatches(query: String!): [CategorySuggestion!]!
+        productOptionGovernance(productId: ID!): [OptionGovernanceGroup!]!
+        pendingOptionGovernance(status: String): PendingOptionGovernanceList!
+        detectOptionDuplicateClusters: DuplicateClustersResult!
+        pendingCategoryProposals: [PendingCategoryProposal!]!
         searchOfficialProducts(term: String, take: Int, skip: Int): ProductList!
         officialProductDetail(id: ID!): Product
         vendorSettlements(vendorId: ID!): [Settlement!]!
         vendorAvailableBalance(vendorId: ID!): VendorBalanceResult!
         calculateGeoEngineDeliveryFee(latitude: Float!, longitude: Float!, variantIds: [ID!]!): DeliveryCalculationResult!
+    }
+
+    type OptionGovernanceOption {
+        id: ID!
+        code: String!
+        name: String!
+        scope: String!
+        moderationStatus: String!
+        createdByVendorId: ID
+        sourceProductId: ID
+        aliases: [String!]!
+    }
+
+    type OptionGovernanceGroup {
+        id: ID!
+        code: String!
+        name: String!
+        scope: String!
+        moderationStatus: String!
+        createdByVendorId: ID
+        sourceProductId: ID
+        aliases: [String!]!
+        options: [OptionGovernanceOption!]!
+    }
+
+    type PendingGovernanceGroup {
+        id: ID!
+        code: String!
+        name: String!
+        scope: String!
+        moderationStatus: String!
+        createdByVendorId: ID
+        vendorName: String
+        sourceProductId: ID
+        sourceProductName: String
+        usageCount: Int!
+    }
+
+    type PendingGovernanceOption {
+        id: ID!
+        code: String!
+        name: String!
+        groupId: ID!
+        groupName: String!
+        scope: String!
+        moderationStatus: String!
+        createdByVendorId: ID
+        vendorName: String
+        sourceProductId: ID
+        sourceProductName: String
+        usageCount: Int!
+    }
+
+    type PendingOptionGovernanceList {
+        groups: [PendingGovernanceGroup!]!
+        options: [PendingGovernanceOption!]!
+    }
+
+    type DuplicateClusterItem {
+        id: ID!
+        code: String!
+        name: String!
+        scope: String!
+        moderationStatus: String!
+        aliases: [String!]!
+        usageCount: Int!
+    }
+
+    type DuplicateGroupCluster {
+        canonical: DuplicateClusterItem!
+        duplicates: [DuplicateClusterItem!]!
+        reason: String!
+    }
+
+    type DuplicateOptionCluster {
+        groupId: ID!
+        groupName: String!
+        canonical: DuplicateClusterItem!
+        duplicates: [DuplicateClusterItem!]!
+        reason: String!
+    }
+
+    type DuplicateClustersResult {
+        groupClusters: [DuplicateGroupCluster!]!
+        optionClusters: [DuplicateOptionCluster!]!
+    }
+
+    type PendingCategoryProposal {
+        productId: ID!
+        productName: String!
+        proposedCategoryName: String!
+        proposedParentCollectionId: ID
+        proposedParentName: String
+        categoryProposalStatus: String!
+        vendorId: ID
+        vendorName: String
+    }
+
+    type CategoryProposalResult {
+        success: Boolean!
+        collectionId: ID
     }
 
     input OptionGroupInput {
@@ -964,6 +1100,22 @@ export const adminApiExtensions = `
         adminUpdateVariantOptions(variantId: ID!, optionIds: [ID!]!): ProductVariant!
         adminConfigureVariantOptions(variantId: ID!, options: [VariantOptionConfigInput!]!): ProductVariant!
         adminSyncProductVariantNames(productId: ID!): Boolean!
+        adminApproveOptionLocal(entityType: String!, id: ID!, scope: String!, correctedName: String): Boolean!
+        adminPromoteOptionToGlobal(entityType: String!, id: ID!, correctedName: String, collectionIds: [ID!]): Boolean!
+        adminRejectOptionGovernance(entityType: String!, id: ID!): Boolean!
+        adminMergeOptionGroup(sourceGroupId: ID!, targetGroupId: ID!, addAlias: Boolean): Boolean!
+        adminMergeOptionValue(sourceOptionId: ID!, targetOptionId: ID!, addAlias: Boolean): Boolean!
+        adminMergeOptionGroupsBatch(sourceGroupIds: [ID!]!, targetGroupId: ID!, addAlias: Boolean): Boolean!
+        adminMergeOptionValuesBatch(sourceOptionIds: [ID!]!, targetOptionId: ID!, addAlias: Boolean): Boolean!
+        adminUpdateOptionAliases(entityType: String!, id: ID!, aliases: [String!]!): Boolean!
+        adminResolveCategoryProposal(
+            productId: ID!
+            action: String!
+            categoryName: String
+            parentCollectionId: ID
+            targetCollectionId: ID
+            rejectionReason: String
+        ): CategoryProposalResult!
         createOfficialVariant(input: CreateOfficialVariantInput!): ProductVariant!
         createOfficialProductFromVariant(
             variantId: ID!

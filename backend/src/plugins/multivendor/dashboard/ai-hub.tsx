@@ -3,7 +3,14 @@ import { ahizanAi, ChatMessage, ProductApprovalAnalysis } from './ahizan-ai-clie
 import { AhizanAIChatDrawer } from './ai-chat-drawer';
 
 export function AhizanAIHubComponent() {
+  const [activeTab, setActiveTab] = useState<'assistant' | 'settings'>('assistant');
   const [health, setHealth] = useState<any>(null);
+  const [aiSettings, setAiSettings] = useState<any>(null);
+  const [availableModels, setAvailableModels] = useState<any[]>([]);
+  const [settingsLoading, setSettingsLoading] = useState(false);
+  const [settingsSaving, setSettingsSaving] = useState(false);
+  const [testingModel, setTestingModel] = useState(false);
+  const [settingsNotice, setSettingsNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       role: 'assistant',
@@ -21,6 +28,80 @@ export function AhizanAIHubComponent() {
       .then(data => setHealth(data))
       .catch(() => setHealth({ status: 'offline' }));
   }, []);
+
+  const loadSettings = async () => {
+    setSettingsLoading(true);
+    setSettingsNotice(null);
+    try {
+      const res = await ahizanAi.getModelSettings();
+      setAiSettings(res.settings);
+      setAvailableModels(res.models || res.settings?.models || []);
+    } catch (err: any) {
+      setSettingsNotice({ type: 'err', text: err?.message || 'Impossible de charger les paramètres IA.' });
+    } finally {
+      setSettingsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab === 'settings' && !aiSettings) {
+      loadSettings();
+    }
+  }, [activeTab]);
+
+  const updateProviderField = (providerKey: string, field: 'apiKey' | 'baseURL' | 'enabled', value: any) => {
+    setAiSettings((prev: any) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        providers: {
+          ...prev.providers,
+          [providerKey]: {
+            ...(prev.providers?.[providerKey] || {}),
+            [field]: value,
+          },
+        },
+      };
+    });
+  };
+
+  const handleSaveSettings = async () => {
+    if (!aiSettings) return;
+    setSettingsSaving(true);
+    setSettingsNotice(null);
+    try {
+      const res = await ahizanAi.saveModelSettings({
+        providers: aiSettings.providers,
+        activeModel: aiSettings.activeModel,
+        defaultTemperature: Number(aiSettings.defaultTemperature ?? 0.2),
+      });
+      setAiSettings(res.settings);
+      setAvailableModels(res.models || res.settings?.models || []);
+      setSettingsNotice({ type: 'ok', text: res.message || 'Paramètres IA enregistrés et appliqués immédiatement !' });
+    } catch (err: any) {
+      setSettingsNotice({ type: 'err', text: err?.message || 'Erreur lors de la sauvegarde.' });
+    } finally {
+      setSettingsSaving(false);
+    }
+  };
+
+  const handleTestActiveModel = async () => {
+    if (!aiSettings?.activeModel) return;
+    setTestingModel(true);
+    setSettingsNotice(null);
+    try {
+      const res = await ahizanAi.testModelConnection({ modelId: aiSettings.activeModel });
+      if (res.valid) {
+        setSettingsNotice({ type: 'ok', text: `Connexion réussie avec "${aiSettings.activeModel}"${res.latencyMs ? ` (${res.latencyMs} ms)` : ''} !` });
+      } else {
+        setSettingsNotice({ type: 'err', text: `Échec du test : ${res.error || 'modèle inaccessible'}` });
+      }
+    } catch (err: any) {
+      setSettingsNotice({ type: 'err', text: `Erreur test : ${err?.message || 'inconnue'}` });
+    } finally {
+      setTestingModel(false);
+    }
+  };
 
   const handleSend = async (textToSend?: string) => {
     const q = textToSend || input;
@@ -82,29 +163,211 @@ export function AhizanAIHubComponent() {
           </div>
         </div>
 
-        {/* Health status badge */}
-        <div style={{
-          background: health?.status === 'ok' ? '#dcfce7' : '#fee2e2',
-          border: `1px solid ${health?.status === 'ok' ? '#86efac' : '#fca5a5'}`,
-          borderRadius: '9999px',
-          padding: '6px 14px',
-          display: 'flex',
-          alignItems: 'center',
-          gap: '8px',
-          fontSize: '12px',
-          fontWeight: 700,
-          color: health?.status === 'ok' ? '#166534' : '#991b1b'
-        }}>
-          <span style={{
-            width: '8px',
-            height: '8px',
-            borderRadius: '50%',
-            background: health?.status === 'ok' ? '#10b981' : '#ef4444'
-          }} />
-          <span>Microservice Ahizan AI : {health?.status === 'ok' ? 'Opérationnel (Port 3005)' : 'Hors-ligne'}</span>
+        {/* Tabs + Health status badge */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+          <button
+            onClick={() => setActiveTab('assistant')}
+            style={{
+              padding: '8px 14px',
+              borderRadius: '10px',
+              fontSize: '12px',
+              fontWeight: 700,
+              cursor: 'pointer',
+              border: activeTab === 'assistant' ? '1px solid #0f172a' : '1px solid #cbd5e1',
+              background: activeTab === 'assistant' ? '#0f172a' : '#ffffff',
+              color: activeTab === 'assistant' ? '#ffffff' : '#334155',
+            }}
+          >
+            💬 Assistant &amp; Analyse
+          </button>
+          <button
+            onClick={() => setActiveTab('settings')}
+            style={{
+              padding: '8px 14px',
+              borderRadius: '10px',
+              fontSize: '12px',
+              fontWeight: 700,
+              cursor: 'pointer',
+              border: activeTab === 'settings' ? '1px solid #0f172a' : '1px solid #cbd5e1',
+              background: activeTab === 'settings' ? '#0f172a' : '#ffffff',
+              color: activeTab === 'settings' ? '#ffffff' : '#334155',
+            }}
+          >
+            ⚙️ Paramètres &amp; Clés API
+          </button>
+          <div style={{
+            background: health?.status === 'ok' ? '#dcfce7' : '#fee2e2',
+            border: `1px solid ${health?.status === 'ok' ? '#86efac' : '#fca5a5'}`,
+            borderRadius: '9999px',
+            padding: '6px 14px',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '8px',
+            fontSize: '12px',
+            fontWeight: 700,
+            color: health?.status === 'ok' ? '#166534' : '#991b1b'
+          }}>
+            <span style={{
+              width: '8px',
+              height: '8px',
+              borderRadius: '50%',
+              background: health?.status === 'ok' ? '#10b981' : '#ef4444'
+            }} />
+            <span>Microservice Ahizan AI : {health?.status === 'ok' ? 'Opérationnel (Port 3005)' : 'Hors-ligne'}</span>
+          </div>
         </div>
       </div>
 
+      {activeTab === 'settings' ? (
+        <div style={{ background: '#ffffff', borderRadius: '20px', border: '1px solid #e2e8f0', padding: '24px', boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.05)' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '18px' }}>
+            <div>
+              <h2 style={{ margin: '0 0 4px 0', fontSize: '18px', fontWeight: 800, color: '#0f172a' }}>
+                ⚙️ Configuration des Fournisseurs IA &amp; Modèle Actif
+              </h2>
+              <p style={{ margin: 0, fontSize: '12px', color: '#64748b' }}>
+                Connectez un autre compte Google Gemini (ou OpenRouter / OpenAI / Anthropic) et changez le modèle actif sans redémarrer le serveur.
+              </p>
+            </div>
+            <button
+              onClick={loadSettings}
+              disabled={settingsLoading}
+              style={{ padding: '7px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', background: '#f8fafc', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
+            >
+              🔄 Actualiser
+            </button>
+          </div>
+
+          {settingsNotice && (
+            <div style={{
+              marginBottom: '16px',
+              padding: '10px 14px',
+              borderRadius: '10px',
+              fontSize: '13px',
+              fontWeight: 600,
+              background: settingsNotice.type === 'ok' ? '#dcfce7' : '#fee2e2',
+              border: `1px solid ${settingsNotice.type === 'ok' ? '#86efac' : '#fca5a5'}`,
+              color: settingsNotice.type === 'ok' ? '#166534' : '#991b1b',
+            }}>
+              {settingsNotice.text}
+            </div>
+          )}
+
+          {settingsLoading || !aiSettings ? (
+            <div style={{ padding: '40px', textAlign: 'center', color: '#64748b', fontSize: '13px' }}>
+              Chargement des paramètres IA...
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+              {/* Active Model & Temperature */}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '14px', padding: '16px', borderRadius: '14px', background: '#f8fafc', border: '1px solid #e2e8f0' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 800, color: '#0f172a', marginBottom: '6px' }}>
+                    Modèle IA actif (recommandé : gemini-2.5-flash)
+                  </label>
+                  <select
+                    value={aiSettings.activeModel || ''}
+                    onChange={(e) => setAiSettings({ ...aiSettings, activeModel: e.target.value })}
+                    style={{ width: '100%', padding: '9px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', background: '#ffffff', fontSize: '13px', fontWeight: 600 }}
+                  >
+                    {(availableModels.length > 0 ? availableModels : (aiSettings.models || [])).map((m: any) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name || m.id} ({m.provider}) {m.available === false ? '— clé requise' : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 800, color: '#0f172a', marginBottom: '6px' }}>
+                    Température par défaut (0.0 à 1.0)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={1}
+                    step={0.1}
+                    value={aiSettings.defaultTemperature ?? 0.2}
+                    onChange={(e) => setAiSettings({ ...aiSettings, defaultTemperature: e.target.value })}
+                    style={{ width: '100%', padding: '9px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', background: '#ffffff', fontSize: '13px' }}
+                  />
+                </div>
+              </div>
+
+              {/* Providers Cards */}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '14px' }}>
+                {[
+                  { key: 'google', label: 'Google Gemini (AI Studio)', hint: 'Obtenez une clé sur https://aistudio.google.com/apikey', hasBaseUrl: false },
+                  { key: 'openrouter', label: 'OpenRouter (Claude, DeepSeek, Llama...)', hint: 'Obtenez une clé sur https://openrouter.ai/keys', hasBaseUrl: true },
+                  { key: 'openai', label: 'OpenAI (GPT-4o, o3...)', hint: 'Clé API OpenAI', hasBaseUrl: true },
+                  { key: 'anthropic', label: 'Anthropic (Claude direct)', hint: 'Clé API Anthropic', hasBaseUrl: false },
+                ].map((prov) => {
+                  const cfg = aiSettings.providers?.[prov.key] || {};
+                  return (
+                    <div key={prov.key} style={{ padding: '16px', borderRadius: '14px', border: cfg.enabled ? '1px solid #93c5fd' : '1px solid #e2e8f0', background: cfg.enabled ? '#eff6ff' : '#ffffff', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <strong style={{ fontSize: '14px', color: '#0f172a' }}>{prov.label}</strong>
+                        <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}>
+                          <input
+                            type="checkbox"
+                            checked={!!cfg.enabled}
+                            onChange={(e) => updateProviderField(prov.key, 'enabled', e.target.checked)}
+                          />
+                          Activé
+                        </label>
+                      </div>
+                      <span style={{ fontSize: '11px', color: '#64748b' }}>{prov.hint}</span>
+                      <div>
+                        <label style={{ display: 'block', fontSize: '11px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>
+                          Clé API (laisser tel quel pour conserver l&apos;actuelle)
+                        </label>
+                        <input
+                          type="text"
+                          value={cfg.apiKey || ''}
+                          placeholder="Coller la nouvelle clé API..."
+                          onChange={(e) => updateProviderField(prov.key, 'apiKey', e.target.value)}
+                          style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', background: '#ffffff', fontSize: '12px', fontFamily: 'monospace' }}
+                        />
+                      </div>
+                      {prov.hasBaseUrl && (
+                        <div>
+                          <label style={{ display: 'block', fontSize: '11px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>
+                            Base URL (optionnel)
+                          </label>
+                          <input
+                            type="text"
+                            value={cfg.baseURL || ''}
+                            placeholder="https://..."
+                            onChange={(e) => updateProviderField(prov.key, 'baseURL', e.target.value)}
+                            style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', background: '#ffffff', fontSize: '12px' }}
+                          />
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Save & Test Buttons */}
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', flexWrap: 'wrap', paddingTop: '8px', borderTop: '1px solid #e2e8f0' }}>
+                <button
+                  onClick={handleTestActiveModel}
+                  disabled={testingModel || settingsSaving}
+                  style={{ padding: '10px 18px', borderRadius: '10px', border: '1px solid #cbd5e1', background: '#ffffff', color: '#0f172a', fontSize: '13px', fontWeight: 700, cursor: 'pointer' }}
+                >
+                  {testingModel ? 'Test en cours...' : '🧪 Tester le modèle actif'}
+                </button>
+                <button
+                  onClick={handleSaveSettings}
+                  disabled={settingsSaving}
+                  style={{ padding: '10px 20px', borderRadius: '10px', border: 'none', background: '#0284c7', color: '#ffffff', fontSize: '13px', fontWeight: 800, cursor: 'pointer' }}
+                >
+                  {settingsSaving ? 'Enregistrement...' : '💾 Enregistrer la configuration IA'}
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      ) : (
       <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 0.8fr', gap: '24px' }}>
         {/* Left Column: Conversational Assistant */}
         <div style={{
@@ -328,6 +591,7 @@ export function AhizanAIHubComponent() {
           </div>
         </div>
       </div>
+      )}
     </div>
   );
 }

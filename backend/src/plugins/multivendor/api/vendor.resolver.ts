@@ -13,6 +13,8 @@ import { GeoService } from '../../geo-engine/service/geo.service';
 import { MultivendorPlugin } from '../multivendor.plugin';
 import { NotificationsService } from '../../notifications/notifications.service';
 import { BrevoSmsService } from '../../notifications/brevo-sms.service';
+import { OptionGroupGovernanceService } from '../service/option-group-governance.service';
+import { CategoryGovernanceService } from '../service/category-governance.service';
 
 @Resolver('Vendor')
 export class VendorResolver {
@@ -507,6 +509,8 @@ export class VendorAdminResolver {
         private assetService: AssetService,
         private orderService: OrderService,
         private customerService: CustomerService,
+        private optionGroupGovernanceService: OptionGroupGovernanceService,
+        private categoryGovernanceService: CategoryGovernanceService,
     ) {
         console.log('VendorAdminResolver initialized with ProductService, GeoService, AssetService, OrderService and CustomerService');
     }
@@ -1978,6 +1982,30 @@ export class VendorAdminResolver {
                 `UPDATE product_variant SET enabled = true, "updatedAt" = NOW() WHERE "productId" = $1 AND "deletedAt" IS NULL`,
                 [id]
             );
+            // Auto-approve any PENDING/DRAFT options kept on this approved product in their local scope
+            try {
+                const prodGov = await this.optionGroupGovernanceService.getProductOptionGovernance(ctx, id);
+                for (const g of prodGov) {
+                    if (g.moderationStatus !== 'APPROVED' && g.moderationStatus !== 'REJECTED') {
+                        await this.optionGroupGovernanceService.approveLocal(ctx, {
+                            entityType: 'GROUP',
+                            id: g.id,
+                            scope: g.scope === 'VENDOR' ? 'VENDOR' : 'PRODUCT',
+                        });
+                    }
+                    for (const o of g.options || []) {
+                        if (o.moderationStatus !== 'APPROVED' && o.moderationStatus !== 'REJECTED') {
+                            await this.optionGroupGovernanceService.approveLocal(ctx, {
+                                entityType: 'OPTION',
+                                id: o.id,
+                                scope: o.scope === 'VENDOR' ? 'VENDOR' : 'PRODUCT',
+                            });
+                        }
+                    }
+                }
+            } catch (e) {
+                // Non-blocking
+            }
         }
 
         if (officialSku) {
@@ -1993,76 +2021,48 @@ export class VendorAdminResolver {
                 const optionGroupMap = new Map<string, string>(); // groupName.toLowerCase() -> groupId
                 const optionValueMap = new Map<string, string>(); // `${groupName}:${valName}`.toLowerCase() -> optionId
 
+                const prodVendorRows = await this.connection.rawConnection.query(
+                    `SELECT "customFieldsVendorid" AS "vendorId" FROM product WHERE id = $1`,
+                    [id]
+                );
+                const productVendorId = prodVendorRows?.[0]?.vendorId || null;
+
                 for (const og of optionGroups || []) {
                     if (!og.name || !og.name.trim()) continue;
                     const gName = og.name.trim();
-                    const gCode = gName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
-
-                    let groupId: string | null = null;
-                    const existingG = await this.connection.rawConnection.query(
-                        `SELECT id FROM product_option_group WHERE code = $1 LIMIT 1`,
-                        [gCode]
-                    );
-                    if (existingG.length > 0) {
-                        groupId = existingG[0].id.toString();
-                    } else {
-                        const insertedG = await this.connection.rawConnection.query(
-                            `INSERT INTO product_option_group (code, "createdAt", "updatedAt") VALUES ($1, NOW(), NOW()) RETURNING id`,
-                            [gCode]
-                        );
-                        groupId = insertedG[0].id.toString();
-                        await this.connection.rawConnection.query(
-                            `INSERT INTO product_option_group_translation ("baseId", "languageCode", name, "createdAt", "updatedAt") VALUES ($1, $2, $3, NOW(), NOW())`,
-                            [groupId, ctx.languageCode || 'fr', gName]
-                        );
-                    }
+                    const resolvedGroup = await this.optionGroupGovernanceService.resolveOrCreateGroup(ctx, {
+                        name: gName,
+                        requestedScope: 'PRODUCT',
+                        vendorId: productVendorId,
+                        productId: id,
+                        channelId: '1',
+                        isDraft: false,
+                    });
+                    const groupId = String(resolvedGroup.id);
 
                     if (groupId) {
                         optionGroupMap.set(gName.toLowerCase(), groupId);
-                        // Link option group to Default Channel (Channel 1)
-                        await this.connection.rawConnection.query(
-                            `INSERT INTO product_option_group_channels_channel ("productOptionGroupId", "channelId") VALUES ($1, '1') ON CONFLICT DO NOTHING`,
-                            [groupId]
-                        );
-                        // Link option group to Product
                         await this.connection.rawConnection.query(
                             `INSERT INTO product_option_groups_product_option_group ("productId", "productOptionGroupId") VALUES ($1, $2) ON CONFLICT DO NOTHING`,
                             [id, groupId]
                         );
 
-                        // Process option values
                         for (const val of og.values || []) {
                             if (!val || !val.trim()) continue;
                             const vName = val.trim();
-                            const vCode = `${gCode}-${vName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '')}`;
-
-                            let optId: string | null = null;
-                            const existingOpt = await this.connection.rawConnection.query(
-                                `SELECT id FROM product_option WHERE "groupId" = $1 AND code = $2 LIMIT 1`,
-                                [groupId, vCode]
-                            );
-                            if (existingOpt.length > 0) {
-                                optId = existingOpt[0].id.toString();
-                            } else {
-                                const insertedOpt = await this.connection.rawConnection.query(
-                                    `INSERT INTO product_option ("groupId", code, "createdAt", "updatedAt") VALUES ($1, $2, NOW(), NOW()) RETURNING id`,
-                                    [groupId, vCode]
-                                );
-                                optId = insertedOpt[0].id.toString();
-                                await this.connection.rawConnection.query(
-                                    `INSERT INTO product_option_translation ("baseId", "languageCode", name, "createdAt", "updatedAt") VALUES ($1, $2, $3, NOW(), NOW())`,
-                                    [optId, ctx.languageCode || 'fr', vName]
-                                );
-                            }
-
+                            const resolvedOpt = await this.optionGroupGovernanceService.resolveOrCreateOption(ctx, {
+                                group: resolvedGroup,
+                                name: vName,
+                                requestedScope: 'PRODUCT',
+                                vendorId: productVendorId,
+                                productId: id,
+                                channelId: '1',
+                                isDraft: false,
+                            });
+                            const optId = String(resolvedOpt.id);
                             if (optId) {
                                 optionValueMap.set(`${gName}:${vName}`.toLowerCase(), optId);
                                 optionValueMap.set(vName.toLowerCase(), optId);
-                                // Link option to Channel 1
-                                await this.connection.rawConnection.query(
-                                    `INSERT INTO product_option_channels_channel ("productOptionId", "channelId") VALUES ($1, '1') ON CONFLICT DO NOTHING`,
-                                    [optId]
-                                );
                             }
                         }
                     }
@@ -2654,6 +2654,18 @@ export class VendorAdminResolver {
                     `UPDATE product SET enabled = $1 WHERE id = $2`,
                     [hasApprovedVariants, parentProdId]
                 );
+
+                if (status === 'approved' && offer.vendor?.id) {
+                    try {
+                        await this.optionGroupGovernanceService.grantVendorAccessToProductOptionGroups(
+                            ctx,
+                            parentProdId,
+                            offer.vendor.id,
+                        );
+                    } catch (err: any) {
+                        console.warn('[adminReviewSellerOffer] grantVendorAccessToProductOptionGroups warning:', err?.message || err);
+                    }
+                }
             }
 
             // Direct notification to the vendor owning this offer (dispatched in background)
@@ -2961,5 +2973,149 @@ export class VendorAdminResolver {
             minimumMarketplacePrice: minPrice,
             minimumMarketplaceStock: minStock,
         };
+    }
+
+    // ── Option Group Governance (Admin) ──
+
+    @Query()
+    @Allow(Permission.SuperAdmin, Permission.ReadCatalog)
+    async productOptionGovernance(
+        @Ctx() ctx: RequestContext,
+        @Args('productId') productId: string,
+    ): Promise<any[]> {
+        return this.optionGroupGovernanceService.getProductOptionGovernance(ctx, productId);
+    }
+
+    @Query()
+    @Allow(Permission.SuperAdmin, Permission.ReadCatalog)
+    async pendingOptionGovernance(
+        @Ctx() ctx: RequestContext,
+        @Args('status') status?: string,
+    ): Promise<any> {
+        return this.optionGroupGovernanceService.getPendingGovernanceItems(ctx, status);
+    }
+
+    @Mutation()
+    @Allow(Permission.SuperAdmin, Permission.UpdateCatalog)
+    async adminApproveOptionLocal(
+        @Ctx() ctx: RequestContext,
+        @Args('entityType') entityType: 'GROUP' | 'OPTION',
+        @Args('id') id: string,
+        @Args('scope') scope: 'PRODUCT' | 'VENDOR',
+        @Args('correctedName') correctedName?: string,
+    ): Promise<boolean> {
+        return this.optionGroupGovernanceService.approveLocal(ctx, { entityType, id, scope, correctedName });
+    }
+
+    @Mutation()
+    @Allow(Permission.SuperAdmin, Permission.UpdateCatalog)
+    async adminPromoteOptionToGlobal(
+        @Ctx() ctx: RequestContext,
+        @Args('entityType') entityType: 'GROUP' | 'OPTION',
+        @Args('id') id: string,
+        @Args('correctedName') correctedName?: string,
+        @Args('collectionIds') collectionIds?: string[],
+    ): Promise<boolean> {
+        return this.optionGroupGovernanceService.promoteToGlobal(ctx, { entityType, id, correctedName, collectionIds });
+    }
+
+    @Mutation()
+    @Allow(Permission.SuperAdmin, Permission.UpdateCatalog)
+    async adminRejectOptionGovernance(
+        @Ctx() ctx: RequestContext,
+        @Args('entityType') entityType: 'GROUP' | 'OPTION',
+        @Args('id') id: string,
+    ): Promise<boolean> {
+        return this.optionGroupGovernanceService.rejectOption(ctx, entityType, id);
+    }
+
+    @Mutation()
+    @Allow(Permission.SuperAdmin, Permission.UpdateCatalog)
+    async adminMergeOptionGroup(
+        @Ctx() ctx: RequestContext,
+        @Args('sourceGroupId') sourceGroupId: string,
+        @Args('targetGroupId') targetGroupId: string,
+        @Args('addAlias') addAlias?: boolean,
+    ): Promise<boolean> {
+        return this.optionGroupGovernanceService.mergeOptionGroup(ctx, { sourceGroupId, targetGroupId, addAlias });
+    }
+
+    @Mutation()
+    @Allow(Permission.SuperAdmin, Permission.UpdateCatalog)
+    async adminMergeOptionValue(
+        @Ctx() ctx: RequestContext,
+        @Args('sourceOptionId') sourceOptionId: string,
+        @Args('targetOptionId') targetOptionId: string,
+        @Args('addAlias') addAlias?: boolean,
+    ): Promise<boolean> {
+        return this.optionGroupGovernanceService.mergeOptionValue(ctx, { sourceOptionId, targetOptionId, addAlias });
+    }
+
+    @Query()
+    @Allow(Permission.SuperAdmin, Permission.ReadCatalog)
+    async detectOptionDuplicateClusters(@Ctx() ctx: RequestContext): Promise<any> {
+        return this.optionGroupGovernanceService.detectDuplicateClusters(ctx);
+    }
+
+    @Mutation()
+    @Allow(Permission.SuperAdmin, Permission.UpdateCatalog)
+    async adminMergeOptionGroupsBatch(
+        @Ctx() ctx: RequestContext,
+        @Args('sourceGroupIds') sourceGroupIds: string[],
+        @Args('targetGroupId') targetGroupId: string,
+        @Args('addAlias') addAlias?: boolean,
+    ): Promise<boolean> {
+        return this.optionGroupGovernanceService.mergeOptionGroupsBatch(ctx, { sourceGroupIds, targetGroupId, addAlias });
+    }
+
+    @Mutation()
+    @Allow(Permission.SuperAdmin, Permission.UpdateCatalog)
+    async adminMergeOptionValuesBatch(
+        @Ctx() ctx: RequestContext,
+        @Args('sourceOptionIds') sourceOptionIds: string[],
+        @Args('targetOptionId') targetOptionId: string,
+        @Args('addAlias') addAlias?: boolean,
+    ): Promise<boolean> {
+        return this.optionGroupGovernanceService.mergeOptionValuesBatch(ctx, { sourceOptionIds, targetOptionId, addAlias });
+    }
+
+    @Mutation()
+    @Allow(Permission.SuperAdmin, Permission.UpdateCatalog)
+    async adminUpdateOptionAliases(
+        @Ctx() ctx: RequestContext,
+        @Args('entityType') entityType: 'GROUP' | 'OPTION',
+        @Args('id') id: string,
+        @Args('aliases') aliases: string[],
+    ): Promise<boolean> {
+        return this.optionGroupGovernanceService.updateOptionAliases(ctx, { entityType, id, aliases });
+    }
+
+    // ── Category Proposal Governance (Admin) ──
+
+    @Query()
+    @Allow(Permission.SuperAdmin, Permission.ReadCatalog)
+    async pendingCategoryProposals(@Ctx() ctx: RequestContext): Promise<any[]> {
+        return this.categoryGovernanceService.getPendingCategoryProposals(ctx);
+    }
+
+    @Mutation()
+    @Allow(Permission.SuperAdmin, Permission.UpdateCatalog)
+    async adminResolveCategoryProposal(
+        @Ctx() ctx: RequestContext,
+        @Args('productId') productId: string,
+        @Args('action') action: 'CREATE_AND_APPROVE' | 'MAP_TO_EXISTING' | 'REJECT',
+        @Args('categoryName') categoryName?: string,
+        @Args('parentCollectionId') parentCollectionId?: string,
+        @Args('targetCollectionId') targetCollectionId?: string,
+        @Args('rejectionReason') rejectionReason?: string,
+    ): Promise<{ success: boolean; collectionId?: string }> {
+        return this.categoryGovernanceService.adminResolveCategoryProposal(ctx, {
+            productId,
+            action,
+            categoryName,
+            parentCollectionId,
+            targetCollectionId,
+            rejectionReason,
+        });
     }
 }

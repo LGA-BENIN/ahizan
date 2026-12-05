@@ -14,6 +14,7 @@ import {
   CollectionTreeNode,
   expandIdsWithAncestors,
 } from './category-tree-selector';
+import { CategoryProposalBanner } from './category-proposal-banner';
 
 async function fetchGraphQL(query: string, variables?: any) {
   const res = await fetch('/admin-api', {
@@ -103,6 +104,7 @@ export function AIProductAssistantModal({
   const [regraftSearchQuery, setRegraftSearchQuery] = useState('');
   const [regraftSearchResults, setRegraftSearchResults] = useState<any[]>([]);
   const [isSearchingRegraft, setIsSearchingRegraft] = useState(false);
+  const [isAnalyzingRegraftTarget, setIsAnalyzingRegraftTarget] = useState(false);
 
   const [descViewMode, setDescViewMode] = useState<'preview' | 'html'>('preview');
   const [regeneratingField, setRegeneratingField] = useState<string | null>(null);
@@ -424,6 +426,119 @@ export function AIProductAssistantModal({
     }
   };
 
+  const handleSelectManualRegraftTarget = async (p: any) => {
+    setRegraftTargetProduct(p);
+    setShowRegraftPicker(false);
+    setSelectedTargetVariantId(null);
+    setIsAnalyzingRegraftTarget(true);
+
+    try {
+      const data = await fetchGraphQL(
+        `query GetRegraftTarget($id: ID!) {
+          product(id: $id) {
+            id
+            name
+            featuredAsset { id preview }
+            collections { id name }
+            optionGroups {
+              id
+              name
+              options { id name }
+            }
+            variants {
+              id
+              name
+              price
+              featuredAsset { preview }
+              options { name group { name } }
+            }
+          }
+        }`,
+        { id: p.id }
+      );
+      const fullTarget = data?.product || p;
+      setRegraftTargetProduct(fullTarget);
+
+      const targetGroups: any[] = fullTarget.optionGroups || [];
+      const groupsSummary = targetGroups.length > 0
+        ? targetGroups.map((g: any) => `${g.name}: [${(g.options || []).map((o: any) => o.name).join(', ')}]`).join(' ; ')
+        : 'aucun groupe défini';
+      const variantsSummary = (fullTarget.variants || []).length > 0
+        ? fullTarget.variants.map((v: any) => `#${v.id} "${v.name}"`).slice(0, 15).join(', ')
+        : 'aucune variante';
+
+      // Ask AI to compare seller's product against this specific chosen target product
+      try {
+        const res = await ahizanAi.products.analyze(productId, {
+          forcedMode: 'CUSTOM',
+          customQuery: `L'administrateur souhaite re-greffer ce produit vendeur sur la fiche officielle #${fullTarget.id} ("${fullTarget.name}"). Groupes d'options de la cible : ${groupsSummary}. Variantes existantes de la cible : ${variantsSummary}. Détermine si le produit vendeur correspond à une variante existante (EXACT_VARIANT + matchedTargetVariantId) ou à une nouvelle variante (NEW_VARIANT + suggestedNewVariantOptions avec des valeurs courtes d'options comme Couleur/Taille/Pointure/Capacité, jamais le titre complet).`,
+        });
+
+        setAnalysis((prev: any) => {
+          const next = prev ? { ...prev } : res;
+          if (res?.duplicateMatch) {
+            next.duplicateMatch = {
+              ...res.duplicateMatch,
+              found: true,
+              targetProductId: String(fullTarget.id),
+              targetProductName: fullTarget.name,
+            };
+          }
+          return next;
+        });
+
+        if (res?.duplicateMatch?.matchType === 'EXACT_VARIANT' && res?.duplicateMatch?.targetVariantId) {
+          setSelectedTargetVariantId(String(res.duplicateMatch.targetVariantId));
+        }
+
+        // Pre-fill variantOptionEdits from AI suggestions or target product option groups
+        const suggestedOpts: Array<{ groupName: string; valueName: string }> =
+          res?.duplicateMatch?.suggestedNewVariantOptions?.length
+            ? res.duplicateMatch.suggestedNewVariantOptions
+            : Object.entries(res?.proposedOfficialProduct?.variantsMatrix?.[0]?.optionValues || {}).map(
+                ([groupName, valueName]) => ({ groupName, valueName: String(valueName) })
+              );
+
+        setVariantOptionEdits((prev) => {
+          const next = { ...prev };
+          const sellerVars = res?.sellerVariants || analysis?.sellerVariants || [];
+          for (const sv of sellerVars) {
+            const currentMap = { ...(next[sv.id] || {}) };
+            for (const sug of suggestedOpts) {
+              if (sug.groupName && sug.valueName && !currentMap[sug.groupName]) {
+                currentMap[sug.groupName] = sug.valueName;
+              }
+            }
+            for (const tg of targetGroups) {
+              if (tg.name && !(tg.name in currentMap)) {
+                currentMap[tg.name] = '';
+              }
+            }
+            next[sv.id] = currentMap;
+          }
+          return next;
+        });
+      } catch {
+        // Fallback if AI call fails: still expose target option groups in variantOptionEdits
+        setVariantOptionEdits((prev) => {
+          const next = { ...prev };
+          for (const sv of analysis?.sellerVariants || []) {
+            const currentMap = { ...(next[sv.id] || {}) };
+            for (const tg of targetGroups) {
+              if (tg.name && !(tg.name in currentMap)) {
+                currentMap[tg.name] = '';
+              }
+            }
+            next[sv.id] = currentMap;
+          }
+          return next;
+        });
+      }
+    } finally {
+      setIsAnalyzingRegraftTarget(false);
+    }
+  };
+
   const handleApply = async (overrideRegraft: boolean = false) => {
     if (!proposal) return;
     if (!overrideRegraft && selectedCollectionIds.length === 0) {
@@ -670,10 +785,17 @@ export function AIProductAssistantModal({
                   {/* Liste des variantes existantes du produit cible pour choisir : Nouvelle variante OU Fusion */}
                   {regraftTargetProduct && (
                     <div style={{ background: '#ffffff', border: '1px solid #cbd5e1', borderRadius: '8px', padding: '10px', display: 'grid', gap: '8px' }}>
-                      <div style={{ fontSize: '12px', fontWeight: 700, color: '#0f172a' }}>
-                        {analysis?.duplicateMatch?.matchType === 'NEW_VARIANT'
-                          ? '✨ L\'IA suggère d\'ajouter ce produit comme nouvelle variante sous cette fiche :'
-                          : 'Choisissez comment rattacher ce produit :'}
+                      <div style={{ fontSize: '12px', fontWeight: 700, color: '#0f172a', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                        <span>
+                          {analysis?.duplicateMatch?.matchType === 'NEW_VARIANT'
+                            ? '✨ L\'IA suggère d\'ajouter ce produit comme nouvelle variante sous cette fiche :'
+                            : 'Choisissez comment rattacher ce produit :'}
+                        </span>
+                        {isAnalyzingRegraftTarget && (
+                          <span style={{ fontSize: '11px', fontWeight: 700, color: '#0284c7' }}>
+                            🤖 Comparaison IA avec cette fiche en cours...
+                          </span>
+                        )}
                       </div>
                       <label style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', padding: '8px 10px', borderRadius: '6px', background: !selectedTargetVariantId ? '#eff6ff' : '#f8fafc', border: !selectedTargetVariantId ? '1px solid #3b82f6' : '1px solid #e2e8f0', cursor: 'pointer', fontSize: '12px' }}>
                         <input
@@ -726,6 +848,80 @@ export function AIProductAssistantModal({
                               })}
                             </div>
                           ) : null}
+
+                          {/* Editable option fields for the new variant(s) so long seller titles never remain as variant names */}
+                          {!selectedTargetVariantId && (analysis?.sellerVariants || []).length > 0 && (
+                            <div
+                              onClick={(e) => e.stopPropagation()}
+                              style={{ marginTop: '8px', paddingTop: '8px', borderTop: '1px dashed #cbd5e1', display: 'grid', gap: '6px' }}
+                            >
+                              <div style={{ fontSize: '11px', fontWeight: 700, color: '#334155' }}>
+                                Options de la nouvelle déclinaison (ex: Couleur, Pointure) :
+                              </div>
+                              {(analysis?.sellerVariants || []).map((sv: any) => {
+                                const svEdits = variantOptionEdits[sv.id] || {};
+                                const targetGroupNames = (regraftTargetProduct.optionGroups || []).map((g: any) => g.name);
+                                const allGroupNames = Array.from(new Set([...targetGroupNames, ...Object.keys(svEdits)]));
+                                return (
+                                  <div key={sv.id} style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center' }}>
+                                    {(analysis?.sellerVariants || []).length > 1 && (
+                                      <span style={{ fontSize: '11px', color: '#64748b', fontWeight: 600 }}>#{sv.id}:</span>
+                                    )}
+                                    {allGroupNames.length === 0 ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          const gName = window.prompt('Nom du groupe d\'options (ex: Couleur, Taille, Pointure) :', 'Couleur');
+                                          if (!gName?.trim()) return;
+                                          setVariantOptionEdits((prev) => ({
+                                            ...prev,
+                                            [sv.id]: { ...(prev[sv.id] || {}), [gName.trim()]: '' },
+                                          }));
+                                        }}
+                                        style={{ padding: '4px 8px', borderRadius: '6px', border: '1px dashed #94a3b8', background: '#fff', fontSize: '11px', fontWeight: 600, cursor: 'pointer' }}
+                                      >
+                                        + Définir une option (Couleur / Taille...)
+                                      </button>
+                                    ) : (
+                                      allGroupNames.map((gName) => {
+                                        const targetGrp = (regraftTargetProduct.optionGroups || []).find((g: any) => g.name.toLowerCase() === gName.toLowerCase());
+                                        const globalGrp = globalOptionGroups.find((g: any) => g.name.toLowerCase() === gName.toLowerCase());
+                                        const choices = Array.from(new Set([
+                                          ...((targetGrp?.options || []).map((o: any) => o.name)),
+                                          ...((globalGrp?.options || []).map((o: any) => o.name)),
+                                        ]));
+                                        const listId = `regraft-opt-${sv.id}-${gName.replace(/[^a-z0-9]/gi, '_')}`;
+                                        return (
+                                          <div key={gName} style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                                            <span style={{ fontSize: '11px', fontWeight: 700, color: '#475569' }}>{gName} :</span>
+                                            <input
+                                              type="text"
+                                              list={listId}
+                                              placeholder={`Valeur ${gName}...`}
+                                              value={svEdits[gName] ?? ''}
+                                              onChange={(e) => {
+                                                const val = e.target.value;
+                                                setVariantOptionEdits((prev) => ({
+                                                  ...prev,
+                                                  [sv.id]: { ...(prev[sv.id] || {}), [gName]: val },
+                                                }));
+                                              }}
+                                              style={{ padding: '4px 8px', borderRadius: '6px', border: '1px solid #94a3b8', background: '#fff', fontSize: '11px', width: '125px' }}
+                                            />
+                                            <datalist id={listId}>
+                                              {choices.map((c: string) => (
+                                                <option key={c} value={c} />
+                                              ))}
+                                            </datalist>
+                                          </div>
+                                        );
+                                      })
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
                         </div>
                       </label>
 
@@ -790,10 +986,7 @@ export function AIProductAssistantModal({
                           regraftSearchResults.map((p: any) => (
                             <div
                               key={p.id}
-                              onClick={() => {
-                                setRegraftTargetProduct(p);
-                                setShowRegraftPicker(false);
-                              }}
+                              onClick={() => handleSelectManualRegraftTarget(p)}
                               style={{
                                 display: 'flex',
                                 alignItems: 'center',
@@ -920,6 +1113,27 @@ export function AIProductAssistantModal({
                     />
                   </div>
 
+                  {/* Proposition de catégorie par le vendeur (si présente) */}
+                  <CategoryProposalBanner
+                    productId={productId}
+                    collectionTree={collectionTree}
+                    currentSelectedIds={selectedCollectionIds}
+                    onResolved={async (action, colId) => {
+                      if (action === 'CREATE_AND_APPROVE' && colId) {
+                        const res = await fetchGraphQL(GET_CMS_COLLECTIONS_TREE).catch(() => null);
+                        const freshTree = res?.cmsCollectionsTree?.length ? res.cmsCollectionsTree : collectionTree;
+                        if (res?.cmsCollectionsTree?.length) setCollectionTree(res.cmsCollectionsTree);
+                        const expanded = expandIdsWithAncestors(freshTree, [colId]);
+                        setSelectedCollectionIds(expanded);
+                        setProposal(prev => prev ? { ...prev, collectionId: colId, collectionIds: expanded } : null);
+                      } else if (action === 'MAP_TO_EXISTING' && colId) {
+                        const expanded = expandIdsWithAncestors(collectionTree, [colId]);
+                        setSelectedCollectionIds(expanded);
+                        setProposal(prev => prev ? { ...prev, collectionId: colId, collectionIds: expanded } : null);
+                      }
+                    }}
+                  />
+
                   {/* Arbre des catégories avec coche automatique des parents */}
                   <CategoryTreeSelector
                     collectionTree={collectionTree}
@@ -1040,6 +1254,29 @@ export function AIProductAssistantModal({
                                   Prix : <strong>{Math.round((v.price || 0) / 100).toLocaleString('fr-FR')} FCFA</strong> • Stock : <strong>{v.stockOnHand}</strong>
                                   {v.sku ? ` • SKU : ${v.sku}` : ''}
                                 </div>
+                                {v.options && v.options.length > 0 && (
+                                  <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px', marginTop: '6px' }}>
+                                    <span style={{ fontSize: '11px', fontWeight: 700, color: '#92400e' }}>
+                                      Options mises par le vendeur :
+                                    </span>
+                                    {v.options.map((o: any, oi: number) => (
+                                      <span
+                                        key={oi}
+                                        style={{
+                                          fontSize: '11px',
+                                          fontWeight: 700,
+                                          padding: '2px 8px',
+                                          borderRadius: '6px',
+                                          background: '#fef3c7',
+                                          color: '#92400e',
+                                          border: '1px solid #fcd34d',
+                                        }}
+                                      >
+                                        {o.groupName} : {o.value}
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
 
                                 {activeGroupsForEdit.length > 0 && (
                                   <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '8px' }}>

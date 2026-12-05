@@ -1,3 +1,4 @@
+import { OptionGroupGovernanceService } from './option-group-governance.service';
 import { Injectable, OnApplicationBootstrap } from '@nestjs/common';
 import {
     TransactionalConnection,
@@ -65,6 +66,7 @@ export class VendorService implements OnApplicationBootstrap {
         private administratorService: AdministratorService,
         private stockLocationService: StockLocationService,
         private replacementEngineService: ReplacementEngineService,
+        private optionGroupGovernanceService: OptionGroupGovernanceService,
     ) { }
 
     private vendorProductsCache = new Map<string, { products: any[]; timestamp: number }>();
@@ -2666,68 +2668,31 @@ export class VendorService implements OnApplicationBootstrap {
             if (!optConfig.groupName?.trim() || !optConfig.valueName?.trim()) continue;
             const gName = optConfig.groupName.trim();
             const vName = optConfig.valueName.trim();
-            const gCode = gName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
-            const vCode = `${gCode}-${vName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '')}`;
+            const productVendorId = (variant.product as any)?.customFields?.vendor?.id
+                ?? (variant.product as any)?.customFieldsVendorid
+                ?? null;
 
-            // 1. Find or create ProductOptionGroup
-            let groupId: string;
-            const exGroup = await this.connection.rawConnection.query(
-                `SELECT id FROM product_option_group WHERE code = $1 LIMIT 1`,
-                [gCode]
-            );
-            if (exGroup.length > 0) {
-                groupId = exGroup[0].id.toString();
-            } else {
-                const insertedGroup = await this.connection.rawConnection.query(
-                    `INSERT INTO product_option_group (code, "createdAt", "updatedAt") VALUES ($1, NOW(), NOW()) RETURNING id`,
-                    [gCode]
-                );
-                groupId = insertedGroup[0].id.toString();
-                await this.connection.rawConnection.query(
-                    `INSERT INTO product_option_group_translation ("baseId", "languageCode", name, "createdAt", "updatedAt") VALUES ($1, 'fr', $2, NOW(), NOW())`,
-                    [groupId, gName]
-                );
-            }
-
-            // Ensure Option Group is linked to Default Channel 1
-            await this.connection.rawConnection.query(
-                `INSERT INTO product_option_group_channels_channel ("productOptionGroupId", "channelId") VALUES ($1, '1') ON CONFLICT DO NOTHING`,
-                [groupId]
-            );
-
-            // Ensure Option Group is linked to Product
+            // Vendure-native resolution: reuse existing group/option (normalized name or alias),
+            // otherwise create a scoped one. No raw SQL, no duplicates.
+            const group = await this.optionGroupGovernanceService.resolveOrCreateGroup(ctx, {
+                name: gName,
+                requestedScope: 'PRODUCT',
+                vendorId: productVendorId,
+                productId: variant.productId,
+                channelId: '1',
+            });
             if (variant.productId) {
-                await this.connection.rawConnection.query(
-                    `INSERT INTO product_option_groups_product_option_group ("productId", "productOptionGroupId") VALUES ($1, $2) ON CONFLICT DO NOTHING`,
-                    [variant.productId, groupId]
-                );
+                await this.productService.addOptionGroupToProduct(ctx, variant.productId, group.id).catch(() => null);
             }
-
-            // 2. Find or create ProductOption
-            let optionId: string;
-            const exOpt = await this.connection.rawConnection.query(
-                `SELECT id FROM product_option WHERE "groupId" = $1 AND code = $2 LIMIT 1`,
-                [groupId, vCode]
-            );
-            if (exOpt.length > 0) {
-                optionId = exOpt[0].id.toString();
-            } else {
-                const insertedOpt = await this.connection.rawConnection.query(
-                    `INSERT INTO product_option ("groupId", code, "createdAt", "updatedAt") VALUES ($1, $2, NOW(), NOW()) RETURNING id`,
-                    [groupId, vCode]
-                );
-                optionId = insertedOpt[0].id.toString();
-                await this.connection.rawConnection.query(
-                    `INSERT INTO product_option_translation ("baseId", "languageCode", name, "createdAt", "updatedAt") VALUES ($1, 'fr', $2, NOW(), NOW())`,
-                    [optionId, vName]
-                );
-            }
-
-            // Ensure Option is linked to Channel 1
-            await this.connection.rawConnection.query(
-                `INSERT INTO product_option_channels_channel ("productOptionId", "channelId") VALUES ($1, '1') ON CONFLICT DO NOTHING`,
-                [optionId]
-            );
+            const option = await this.optionGroupGovernanceService.resolveOrCreateOption(ctx, {
+                group,
+                name: vName,
+                requestedScope: 'PRODUCT',
+                vendorId: productVendorId,
+                productId: variant.productId,
+                channelId: '1',
+            });
+            const optionId = String(option.id);
 
             resolvedOptionIds.push(optionId);
         }

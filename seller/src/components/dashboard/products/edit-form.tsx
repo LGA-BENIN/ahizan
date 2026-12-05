@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import { query } from '@/lib/vendure/api';
-import { tagProductWithVariantOffersAction, uploadFileAction } from '@/app/dashboard/products/actions';
+import { tagProductWithVariantOffersAction, uploadFileAction, getMyOptionGroupsAction } from '@/app/dashboard/products/actions';
 import ImageCropModal from '@/components/ImageCropModal';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -41,15 +41,19 @@ import Link from 'next/link';
 
 // Global option groups query
 const GET_GLOBAL_OPTION_GROUPS_QUERY = `
-  query GetGlobalOptionGroups {
-    getGlobalOptionGroups {
+  query GetGlobalOptionGroups($collectionId: ID, $includeVendorScope: Boolean) {
+    getGlobalOptionGroups(collectionId: $collectionId, includeVendorScope: $includeVendorScope) {
       id
       code
       name
+      scope
+      moderationStatus
       options {
         id
         code
         name
+        scope
+        moderationStatus
       }
     }
   }
@@ -123,6 +127,7 @@ interface OptionGroupSelection {
     id: string;
     code: string;
     name: string;
+    scope?: string;
     selectedOptions: Array<{ id: string; code: string; name: string }>;
     customValues: string[];
 }
@@ -141,6 +146,51 @@ export default function EditProductForm({ product, collectionTree, marketplaceSe
     const [loadingGroups, setLoadingGroups] = useState(false);
     const [selectedGroups, setSelectedGroups] = useState<OptionGroupSelection[]>([]);
     const [customOptionInputs, setCustomOptionInputs] = useState<Record<string, string>>({});
+    const [showCreateCustomGroup, setShowCreateCustomGroup] = useState(false);
+    const [newCustomGroupName, setNewCustomGroupName] = useState('');
+    const [newCustomGroupScope, setNewCustomGroupScope] = useState<'PRODUCT' | 'VENDOR'>('VENDOR');
+    const [groupSuggestions, setGroupSuggestions] = useState<Array<{ id: string; code: string; name: string; score: number }>>([]);
+
+    const handleNewCustomGroupNameChange = (val: string) => {
+        setNewCustomGroupName(val);
+        const trimmed = val.trim();
+        if (trimmed.length < 2) {
+            setGroupSuggestions([]);
+            return;
+        }
+        query(
+            `query SuggestOptionMatches($query: String!) { suggestOptionMatches(query: $query) { id code name score } }`,
+            { query: trimmed }
+        ).then(res => setGroupSuggestions((res.data as any)?.suggestOptionMatches || [])).catch(() => {});
+    };
+
+    const handleCreateCustomGroupInEdit = () => {
+        const cleanName = newCustomGroupName.trim();
+        if (!cleanName) return;
+        const norm = cleanName.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+        const existing = availableGroups.find((g: any) =>
+            g.name?.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '') === norm
+        );
+        if (existing) {
+            if (!selectedGroups.some(g => g.id === existing.id)) {
+                setSelectedGroups(prev => [...prev, { id: existing.id, code: existing.code, name: existing.name, scope: existing.scope, selectedOptions: [], customValues: [] }]);
+            }
+            toast.info(`Le groupe "${existing.name}" existe déjà et a été sélectionné.`);
+            setNewCustomGroupName('');
+            setShowCreateCustomGroup(false);
+            setGroupSuggestions([]);
+            return;
+        }
+        const slug = norm.replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '') || 'option';
+        const tempId = `custom_${slug}_${Date.now()}`;
+        const newGrp = { id: tempId, code: slug, name: cleanName, scope: newCustomGroupScope, options: [] };
+        setAvailableGroups(prev => [...prev, newGrp]);
+        setSelectedGroups(prev => [...prev, { id: tempId, code: slug, name: cleanName, scope: newCustomGroupScope, selectedOptions: [], customValues: [] }]);
+        setNewCustomGroupName('');
+        setShowCreateCustomGroup(false);
+        setGroupSuggestions([]);
+        toast.success(`Groupe "${cleanName}" ajouté`);
+    };
 
     // Parse initial variant offers
     const initialVariantOffers: VariantOfferRow[] = useMemo(() => {
@@ -203,7 +253,7 @@ export default function EditProductForm({ product, collectionTree, marketplaceSe
         async function fetchOptionGroups() {
             setLoadingGroups(true);
             try {
-                const res = await query(GET_GLOBAL_OPTION_GROUPS_QUERY, {});
+                const res: any = { data: { getGlobalOptionGroups: (await getMyOptionGroupsAction()).groups } };
                 if ((res.data as any)?.getGlobalOptionGroups) {
                     setAvailableGroups(sortOptionGroupsByCanonicalOrder((res.data as any).getGlobalOptionGroups));
                 }
@@ -410,9 +460,10 @@ export default function EditProductForm({ product, collectionTree, marketplaceSe
             const optionGroupsPayload = selectedGroups.length > 0 ? selectedGroups.map(g => ({
                 name: g.name,
                 code: g.code,
+                scope: (g as any).scope === 'VENDOR' ? 'VENDOR' : 'PRODUCT',
                 options: [
                     ...g.selectedOptions.map(o => ({ name: o.name, code: o.code })),
-                    ...g.customValues.map(v => ({ name: v, code: v.toLowerCase().replace(/[^a-z0-9]+/g, '-') }))
+                    ...g.customValues.map(v => ({ name: v, code: v.toLowerCase().replace(/[^a-z0-9]+/g, '-'), scope: 'PRODUCT' }))
                 ]
             })) : undefined;
 
@@ -636,15 +687,79 @@ export default function EditProductForm({ product, collectionTree, marketplaceSe
                 {/* Option Groups Selector Matrix Generator */}
                 {showReconfigurator && (
                     <div className="p-5 rounded-2xl bg-muted/40 border border-primary/20 space-y-6 animate-in fade-in slide-in-from-top-2 duration-300">
-                        <div className="space-y-1">
-                            <h4 className="text-sm font-black text-foreground uppercase tracking-wider flex items-center gap-2">
-                                <SlidersHorizontal className="w-4 h-4 text-primary" />
-                                1. Sélectionnez les Groupes d&apos;Options de la plateforme
-                            </h4>
-                            <p className="text-xs text-muted-foreground">
-                                Cochez les groupes d&apos;options pertinents (ex: Couleur, Taille, Modèle) pour générer votre grille de variantes.
-                            </p>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="space-y-1">
+                                <h4 className="text-sm font-black text-foreground uppercase tracking-wider flex items-center gap-2">
+                                    <SlidersHorizontal className="w-4 h-4 text-primary" />
+                                    1. Sélectionnez les Groupes d&apos;Options de la plateforme
+                                </h4>
+                                <p className="text-xs text-muted-foreground">
+                                    Cochez les groupes d&apos;options pertinents (ex: Couleur, Taille, Modèle) ou créez un groupe personnalisé.
+                                </p>
+                            </div>
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() => setShowCreateCustomGroup(v => !v)}
+                                className="h-7 px-2.5 text-[11px] font-bold rounded-lg cursor-pointer"
+                            >
+                                <Plus className="w-3.5 h-3.5 mr-1" /> Créer un groupe
+                            </Button>
                         </div>
+
+                        {showCreateCustomGroup && (
+                            <div className="p-3 rounded-xl bg-card border border-primary/30 space-y-2">
+                                <div className="flex flex-col sm:flex-row gap-2">
+                                    <Input
+                                        placeholder="Ex: Voltage, Longueur de câble, Saveur..."
+                                        value={newCustomGroupName}
+                                        onChange={(e) => handleNewCustomGroupNameChange(e.target.value)}
+                                        onKeyDown={(e) => {
+                                            if (e.key === 'Enter') {
+                                                e.preventDefault();
+                                                handleCreateCustomGroupInEdit();
+                                            }
+                                        }}
+                                        className="h-8 text-xs rounded-lg bg-background flex-1"
+                                    />
+                                    <select
+                                        value={newCustomGroupScope}
+                                        onChange={(e) => setNewCustomGroupScope(e.target.value as 'PRODUCT' | 'VENDOR')}
+                                        className="h-8 px-2 text-xs rounded-lg border border-border bg-background text-foreground"
+                                    >
+                                        <option value="VENDOR">Ma boutique (réutilisable)</option>
+                                        <option value="PRODUCT">Ce produit uniquement</option>
+                                    </select>
+                                    <Button type="button" size="sm" onClick={handleCreateCustomGroupInEdit} className="h-8 px-3 text-xs font-bold rounded-lg cursor-pointer">
+                                        Ajouter
+                                    </Button>
+                                </div>
+                                {groupSuggestions.length > 0 && (
+                                    <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                                        <span className="text-amber-600 font-semibold">Vouliez-vous dire :</span>
+                                        {groupSuggestions.map((s) => (
+                                            <button
+                                                key={s.id}
+                                                type="button"
+                                                onClick={() => {
+                                                    const existing = availableGroups.find(g => g.id === s.id);
+                                                    if (existing && !selectedGroups.some(g => g.id === existing.id)) {
+                                                        setSelectedGroups(prev => [...prev, { id: existing.id, code: existing.code, name: existing.name, scope: existing.scope, selectedOptions: [], customValues: [] }]);
+                                                    }
+                                                    setNewCustomGroupName('');
+                                                    setShowCreateCustomGroup(false);
+                                                    setGroupSuggestions([]);
+                                                }}
+                                                className="px-2 py-0.5 rounded-md bg-amber-500/10 text-amber-700 border border-amber-500/30 font-semibold cursor-pointer"
+                                            >
+                                                {s.name} (Officiel)
+                                            </button>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
+                        )}
 
                         {loadingGroups ? (
                             <div className="flex items-center justify-center p-8 gap-2 text-xs text-muted-foreground">

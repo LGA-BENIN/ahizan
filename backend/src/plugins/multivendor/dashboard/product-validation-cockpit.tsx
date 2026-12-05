@@ -141,6 +141,89 @@ export function ProductValidationCockpit({ productId, isOpen, onClose, onRefresh
     const [aiAnalysis, setAiAnalysis] = useState<any>(null);
     const [isAiLoading, setIsAiLoading] = useState(false);
 
+    // --- Option Group Governance ---
+    const [optionGovernanceGroups, setOptionGovernanceGroups] = useState<any[]>([]);
+    const [officialGlobalGroups, setOfficialGlobalGroups] = useState<any[]>([]);
+    const [governanceBusyId, setGovernanceBusyId] = useState<string | null>(null);
+    const [mergeTargetByGroup, setMergeTargetByGroup] = useState<Record<string, string>>({});
+    const [mergeTargetByOption, setMergeTargetByOption] = useState<Record<string, string>>({});
+    const [allCollectionsForProposal, setAllCollectionsForProposal] = useState<Array<{ id: string; name: string }>>([]);
+    const [proposalNameEdit, setProposalNameEdit] = useState('');
+    const [proposalParentId, setProposalParentId] = useState('');
+    const [proposalMapTargetId, setProposalMapTargetId] = useState('');
+    const [proposalBusy, setProposalBusy] = useState(false);
+
+    const loadOptionGovernance = async (prodId: string) => {
+        try {
+            const res = await fetch('/admin-api', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                credentials: 'include',
+                body: JSON.stringify({
+                    query: `
+                        query GetProductOptionGovernance($productId: ID!) {
+                            productOptionGovernance(productId: $productId) {
+                                id code name scope moderationStatus aliases
+                                options {
+                                    id code name scope moderationStatus aliases
+                                }
+                            }
+                            getGlobalOptionGroups {
+                                id code name
+                                options { id code name }
+                            }
+                            collections(options: { take: 300 }) {
+                                items { id name isPrivate parent { id name } }
+                            }
+                        }
+                    `,
+                    variables: { productId: prodId }
+                })
+            });
+            const json = await res.json();
+            if (json.data?.productOptionGovernance) {
+                setOptionGovernanceGroups(json.data.productOptionGovernance);
+            }
+            if (json.data?.getGlobalOptionGroups) {
+                setOfficialGlobalGroups(json.data.getGlobalOptionGroups);
+            }
+            if (json.data?.collections?.items) {
+                const cols = json.data.collections.items
+                    .filter((c: any) => !c.isPrivate && c.name !== '__root_collection__')
+                    .map((c: any) => ({
+                        id: String(c.id),
+                        name: c.parent?.name && c.parent.name !== '__root_collection__' ? `${c.parent.name} > ${c.name}` : c.name,
+                    }));
+                setAllCollectionsForProposal(cols);
+            }
+        } catch (err) {
+            console.error('[Cockpit] Failed to load option governance:', err);
+        }
+    };
+
+    const runGovernanceMutation = async (busyKey: string, query: string, variables: any, successMsg: string) => {
+        setGovernanceBusyId(busyKey);
+        try {
+            const res = await fetch('/admin-api', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                credentials: 'include',
+                body: JSON.stringify({ query, variables })
+            });
+            const json = await res.json();
+            if (json.errors?.length) {
+                alert(`Erreur : ${json.errors[0].message}`);
+                return;
+            }
+            await loadOptionGovernance(productId);
+            alert(successMsg);
+        } catch (err: any) {
+            alert(`Erreur réseau : ${err?.message || 'inconnue'}`);
+        } finally {
+            setGovernanceBusyId(null);
+        }
+    };
+
     const runAiAnalysis = async (prodId: string) => {
         setIsAiLoading(true);
         try {
@@ -220,6 +303,9 @@ export function ProductValidationCockpit({ productId, isOpen, onClose, onRefresh
                                         rejectionReason
                                         fqsScore
                                         aiNormalized
+                                        proposedCategoryName
+                                        proposedParentCollectionId
+                                        categoryProposalStatus
                                         vendor { id name status }
                                     }
                                     variants {
@@ -241,6 +327,12 @@ export function ProductValidationCockpit({ productId, isOpen, onClose, onRefresh
 
                 if (p) {
                     setProductData(p);
+                    if (p.customFields?.proposedCategoryName) {
+                        setProposalNameEdit(p.customFields.proposedCategoryName);
+                    }
+                    if (p.customFields?.proposedParentCollectionId) {
+                        setProposalParentId(String(p.customFields.proposedParentCollectionId));
+                    }
 
                     // Raw seller data
                     const mainVariant = p.variants?.[0];
@@ -386,6 +478,7 @@ export function ProductValidationCockpit({ productId, isOpen, onClose, onRefresh
                 if (varData?.variants) {
                     setOfficialVariants(varData.variants);
                 }
+                loadOptionGovernance(productId);
 
                 // 2. Load seller offers (pending variants) for this product
                 // Seller offers are pending product variants submitted by sellers — they are
@@ -947,6 +1040,142 @@ export function ProductValidationCockpit({ productId, isOpen, onClose, onRefresh
                 {/* ── 4. MAIN THREE-WAY COMPARATIVE VIEW ── */}
                 <div style={{ flex: 1, overflowY: 'auto', padding: '24px', display: 'flex', flexDirection: 'column', gap: '24px' }}>
 
+                    {/* ── 4.0 VENDOR CATEGORY PROPOSAL ARBITRATION (TOP VISIBILITY) ── */}
+                    {productData?.customFields?.proposedCategoryName && (
+                        <div style={{ background: '#fffbeb', border: '2px solid #f59e0b', borderRadius: '16px', padding: '18px' }}>
+                            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '12px' }}>
+                                <div>
+                                    <h3 style={{ margin: '0 0 2px 0', fontSize: '15px', fontWeight: 800, color: '#92400e' }}>
+                                        📂 Proposition de catégorie par le vendeur
+                                    </h3>
+                                    <p style={{ margin: 0, fontSize: '12px', color: '#78350f' }}>
+                                        Le vendeur a demandé la création de : <strong>« {productData.customFields.proposedCategoryName} »</strong>
+                                    </p>
+                                </div>
+                                <span style={{ fontSize: '11px', fontWeight: 800, padding: '3px 10px', borderRadius: '999px', background: '#fef3c7', color: '#92400e', border: '1px solid #f59e0b' }}>
+                                    Statut : {productData.customFields.categoryProposalStatus || 'PENDING'}
+                                </span>
+                            </div>
+                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                                <div style={{ background: '#ffffff', padding: '12px', borderRadius: '10px', border: '1px solid #fde68a' }}>
+                                    <div style={{ fontSize: '11px', fontWeight: 800, color: '#166534', marginBottom: '6px' }}>
+                                        Option A : Créer cette nouvelle catégorie
+                                    </div>
+                                    <input
+                                        type="text"
+                                        value={proposalNameEdit}
+                                        onChange={(e) => setProposalNameEdit(e.target.value)}
+                                        placeholder="Nom officiel de la catégorie"
+                                        style={{ width: '100%', padding: '6px 8px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '12px', marginBottom: '6px' }}
+                                    />
+                                    <select
+                                        value={proposalParentId}
+                                        onChange={(e) => setProposalParentId(e.target.value)}
+                                        style={{ width: '100%', padding: '6px 8px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '12px', marginBottom: '8px' }}
+                                    >
+                                        <option value="">-- Catégorie parente (racine) --</option>
+                                        {allCollectionsForProposal.map(c => (
+                                            <option key={c.id} value={c.id}>{c.name}</option>
+                                        ))}
+                                    </select>
+                                    <button
+                                        disabled={proposalBusy}
+                                        onClick={async () => {
+                                            setProposalBusy(true);
+                                            try {
+                                                const res = await fetch('/admin-api', {
+                                                    method: 'POST',
+                                                    headers: { 'Content-Type': 'application/json' },
+                                                    credentials: 'include',
+                                                    body: JSON.stringify({
+                                                        query: `mutation($pid: ID!, $name: String, $parentId: ID) { adminResolveCategoryProposal(productId: $pid, action: "CREATE_AND_APPROVE", categoryName: $name, parentCollectionId: $parentId) { success collectionId } }`,
+                                                        variables: { pid: productId, name: proposalNameEdit, parentId: proposalParentId || null }
+                                                    })
+                                                });
+                                                const json = await res.json();
+                                                if (json.errors?.length) { alert(json.errors[0].message); return; }
+                                                setProductData((prev: any) => prev ? { ...prev, customFields: { ...prev.customFields, categoryProposalStatus: 'APPROVED' } } : prev);
+                                                alert('✅ Catégorie créée et produit classé dedans !');
+                                            } finally { setProposalBusy(false); }
+                                        }}
+                                        style={{ width: '100%', background: '#166534', color: '#fff', border: 'none', padding: '7px 12px', borderRadius: '6px', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
+                                    >
+                                        ★ Créer &amp; classer dedans
+                                    </button>
+                                </div>
+                                <div style={{ background: '#ffffff', padding: '12px', borderRadius: '10px', border: '1px solid #fde68a', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+                                    <div>
+                                        <div style={{ fontSize: '11px', fontWeight: 800, color: '#0369a1', marginBottom: '6px' }}>
+                                            Option B : Reclasser dans une catégorie existante
+                                        </div>
+                                        <select
+                                            value={proposalMapTargetId}
+                                            onChange={(e) => setProposalMapTargetId(e.target.value)}
+                                            style={{ width: '100%', padding: '6px 8px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '12px', marginBottom: '8px' }}
+                                        >
+                                            <option value="">-- Choisir une catégorie existante --</option>
+                                            {allCollectionsForProposal.map(c => (
+                                                <option key={c.id} value={c.id}>{c.name}</option>
+                                            ))}
+                                        </select>
+                                    </div>
+                                    <div style={{ display: 'flex', gap: '8px' }}>
+                                        <button
+                                            disabled={proposalBusy || !proposalMapTargetId}
+                                            onClick={async () => {
+                                                setProposalBusy(true);
+                                                try {
+                                                    const res = await fetch('/admin-api', {
+                                                        method: 'POST',
+                                                        headers: { 'Content-Type': 'application/json' },
+                                                        credentials: 'include',
+                                                        body: JSON.stringify({
+                                                            query: `mutation($pid: ID!, $tgt: ID) { adminResolveCategoryProposal(productId: $pid, action: "MAP_TO_EXISTING", targetCollectionId: $tgt) { success collectionId } }`,
+                                                            variables: { pid: productId, tgt: proposalMapTargetId }
+                                                        })
+                                                    });
+                                                    const json = await res.json();
+                                                    if (json.errors?.length) { alert(json.errors[0].message); return; }
+                                                    setProductData((prev: any) => prev ? { ...prev, customFields: { ...prev.customFields, categoryProposalStatus: 'MAPPED' } } : prev);
+                                                    alert('✅ Produit reclassé dans la catégorie existante !');
+                                                } finally { setProposalBusy(false); }
+                                            }}
+                                            style={{ flex: 1, background: '#0369a1', color: '#fff', border: 'none', padding: '7px 10px', borderRadius: '6px', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
+                                        >
+                                            Reclasser
+                                        </button>
+                                        <button
+                                            disabled={proposalBusy}
+                                            onClick={async () => {
+                                                const reason = window.prompt('Motif du refus de catégorie :', 'Catégorie non conforme, veuillez choisir une catégorie existante.');
+                                                if (reason === null) return;
+                                                setProposalBusy(true);
+                                                try {
+                                                    const res = await fetch('/admin-api', {
+                                                        method: 'POST',
+                                                        headers: { 'Content-Type': 'application/json' },
+                                                        credentials: 'include',
+                                                        body: JSON.stringify({
+                                                            query: `mutation($pid: ID!, $reason: String) { adminResolveCategoryProposal(productId: $pid, action: "REJECT", rejectionReason: $reason) { success collectionId } }`,
+                                                            variables: { pid: productId, reason }
+                                                        })
+                                                    });
+                                                    const json = await res.json();
+                                                    if (json.errors?.length) { alert(json.errors[0].message); return; }
+                                                    setProductData((prev: any) => prev ? { ...prev, customFields: { ...prev.customFields, categoryProposalStatus: 'REJECTED' } } : prev);
+                                                    alert('❌ Proposition refusée.');
+                                                } finally { setProposalBusy(false); }
+                                            }}
+                                            style={{ background: '#fee2e2', color: '#991b1b', border: '1px solid #fca5a5', padding: '7px 10px', borderRadius: '6px', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
+                                        >
+                                            Refuser
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1.2fr', gap: '20px' }}>
 
                         {/* COLUMN 1: RAW SELLER DATA */}
@@ -1197,6 +1426,193 @@ export function ProductValidationCockpit({ productId, isOpen, onClose, onRefresh
                         </div>
 
                     </div>
+
+                    {/* ── 4.5 OPTION GROUP GOVERNANCE (LOCAL / MERGE / PROMOTE) ── */}
+                    {optionGovernanceGroups.length > 0 && (
+                        <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '16px', padding: '20px' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px' }}>
+                                <div>
+                                    <h3 style={{ margin: '0 0 2px 0', fontSize: '15px', fontWeight: 800, color: '#0f172a' }}>
+                                        🧩 Gouvernance des Groupes d'Options ({optionGovernanceGroups.length})
+                                    </h3>
+                                    <p style={{ margin: 0, fontSize: '12px', color: '#64748b' }}>
+                                        Arbitrez les options proposées par le vendeur : valider en local, fusionner un doublon ou promouvoir en officiel.
+                                    </p>
+                                </div>
+                            </div>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                                {optionGovernanceGroups.map((grp: any) => {
+                                    const isGlobal = grp.scope === 'GLOBAL' && grp.moderationStatus === 'APPROVED';
+                                    const statusColor = grp.moderationStatus === 'APPROVED' ? '#166534' : grp.moderationStatus === 'REJECTED' ? '#991b1b' : '#b45309';
+                                    const statusBg = grp.moderationStatus === 'APPROVED' ? '#dcfce7' : grp.moderationStatus === 'REJECTED' ? '#fee2e2' : '#fef3c7';
+                                    const currentCollectionIds = (productData?.collections || []).map((c: any) => c.id);
+                                    return (
+                                        <div key={grp.id} style={{ border: '1px solid #e2e8f0', borderRadius: '12px', padding: '14px', background: isGlobal ? '#f8fafc' : '#fffbeb' }}>
+                                            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '10px' }}>
+                                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                                    <strong style={{ fontSize: '14px', color: '#0f172a' }}>{grp.name}</strong>
+                                                    <span style={{ fontSize: '11px', fontWeight: 700, padding: '2px 8px', borderRadius: '999px', background: '#e2e8f0', color: '#334155' }}>
+                                                        {grp.scope === 'GLOBAL' ? 'Officiel' : grp.scope === 'VENDOR' ? 'Boutique' : 'Produit'}
+                                                    </span>
+                                                    <span style={{ fontSize: '11px', fontWeight: 700, padding: '2px 8px', borderRadius: '999px', background: statusBg, color: statusColor }}>
+                                                        {grp.moderationStatus}
+                                                    </span>
+                                                </div>
+                                                {!isGlobal && (
+                                                    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px' }}>
+                                                        <button
+                                                            disabled={governanceBusyId === `grp-local-${grp.id}`}
+                                                            onClick={() => {
+                                                                const corrected = window.prompt('Nom corrigé (laisser tel quel pour conserver) :', grp.name);
+                                                                if (corrected === null) return;
+                                                                runGovernanceMutation(
+                                                                    `grp-local-${grp.id}`,
+                                                                    `mutation($id: ID!, $scope: String!, $correctedName: String) { adminApproveOptionLocal(entityType: "GROUP", id: $id, scope: $scope, correctedName: $correctedName) }`,
+                                                                    { id: grp.id, scope: grp.scope === 'VENDOR' ? 'VENDOR' : 'PRODUCT', correctedName: corrected },
+                                                                    '✅ Groupe validé en local.'
+                                                                );
+                                                            }}
+                                                            style={{ background: '#f1f5f9', color: '#0f172a', border: '1px solid #cbd5e1', padding: '4px 10px', borderRadius: '6px', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
+                                                        >
+                                                            ✓ Valider en local
+                                                        </button>
+                                                        <button
+                                                            disabled={governanceBusyId === `grp-promote-${grp.id}`}
+                                                            onClick={() => {
+                                                                const corrected = window.prompt('Nom officiel pour la plateforme :', grp.name);
+                                                                if (corrected === null) return;
+                                                                runGovernanceMutation(
+                                                                    `grp-promote-${grp.id}`,
+                                                                    `mutation($id: ID!, $correctedName: String, $collectionIds: [ID!]) { adminPromoteOptionToGlobal(entityType: "GROUP", id: $id, correctedName: $correctedName, collectionIds: $collectionIds) }`,
+                                                                    { id: grp.id, correctedName: corrected, collectionIds: currentCollectionIds },
+                                                                    '🌟 Groupe promu en Officiel Global.'
+                                                                );
+                                                            }}
+                                                            style={{ background: '#166534', color: '#ffffff', border: 'none', padding: '4px 10px', borderRadius: '6px', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
+                                                        >
+                                                            ★ Promouvoir Officiel
+                                                        </button>
+                                                        <select
+                                                            value={mergeTargetByGroup[grp.id] || ''}
+                                                            onChange={(e) => setMergeTargetByGroup(prev => ({ ...prev, [grp.id]: e.target.value }))}
+                                                            style={{ fontSize: '11px', padding: '4px 6px', borderRadius: '6px', border: '1px solid #cbd5e1' }}
+                                                        >
+                                                            <option value="">Fusionner vers...</option>
+                                                            {officialGlobalGroups.filter((og: any) => og.id !== grp.id).map((og: any) => (
+                                                                <option key={og.id} value={og.id}>{og.name}</option>
+                                                            ))}
+                                                        </select>
+                                                        {mergeTargetByGroup[grp.id] && (
+                                                            <button
+                                                                disabled={governanceBusyId === `grp-merge-${grp.id}`}
+                                                                onClick={() => runGovernanceMutation(
+                                                                    `grp-merge-${grp.id}`,
+                                                                    `mutation($src: ID!, $tgt: ID!) { adminMergeOptionGroup(sourceGroupId: $src, targetGroupId: $tgt, addAlias: true) }`,
+                                                                    { src: grp.id, tgt: mergeTargetByGroup[grp.id] },
+                                                                    '🔀 Groupe fusionné sans casser les variantes !'
+                                                                )}
+                                                                style={{ background: '#0369a1', color: '#ffffff', border: 'none', padding: '4px 10px', borderRadius: '6px', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
+                                                            >
+                                                                Fusionner
+                                                            </button>
+                                                        )}
+                                                        <button
+                                                            disabled={governanceBusyId === `grp-rej-${grp.id}`}
+                                                            onClick={() => runGovernanceMutation(
+                                                                `grp-rej-${grp.id}`,
+                                                                `mutation($id: ID!) { adminRejectOptionGovernance(entityType: "GROUP", id: $id) }`,
+                                                                { id: grp.id },
+                                                                '❌ Groupe rejeté.'
+                                                            )}
+                                                            style={{ background: '#fee2e2', color: '#991b1b', border: '1px solid #fca5a5', padding: '4px 8px', borderRadius: '6px', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
+                                                        >
+                                                            Rejeter
+                                                        </button>
+                                                    </div>
+                                                )}
+                                            </div>
+                                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                                                {(grp.options || []).map((opt: any) => {
+                                                    const optGlobal = opt.scope === 'GLOBAL' && opt.moderationStatus === 'APPROVED';
+                                                    const targetGroupForOpts = officialGlobalGroups.find((og: any) => og.id === grp.id);
+                                                    const candidateTargetOpts = targetGroupForOpts?.options?.filter((o: any) => o.id !== opt.id && !String(o.id).startsWith('canon_')) || [];
+                                                    return (
+                                                        <div key={opt.id} style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '5px 10px', borderRadius: '8px', background: '#ffffff', border: optGlobal ? '1px solid #cbd5e1' : '1px solid #fcd34d', fontSize: '12px' }}>
+                                                            <span style={{ fontWeight: 600 }}>{opt.name}</span>
+                                                            {!optGlobal && (
+                                                                <>
+                                                                    <span style={{ fontSize: '10px', color: '#b45309', fontWeight: 700 }}>({opt.moderationStatus})</span>
+                                                                    <button
+                                                                        title="Valider en local"
+                                                                        onClick={() => {
+                                                                            const corrected = window.prompt('Corriger la valeur :', opt.name);
+                                                                            if (corrected === null) return;
+                                                                            runGovernanceMutation(
+                                                                                `opt-local-${opt.id}`,
+                                                                                `mutation($id: ID!, $scope: String!, $correctedName: String) { adminApproveOptionLocal(entityType: "OPTION", id: $id, scope: $scope, correctedName: $correctedName) }`,
+                                                                                { id: opt.id, scope: 'PRODUCT', correctedName: corrected },
+                                                                                '✅ Valeur validée en local.'
+                                                                            );
+                                                                        }}
+                                                                        style={{ background: '#f1f5f9', border: '1px solid #cbd5e1', borderRadius: '4px', padding: '1px 6px', fontSize: '10px', cursor: 'pointer' }}
+                                                                    >
+                                                                        ✓ Local
+                                                                    </button>
+                                                                    <button
+                                                                        title="Promouvoir en valeur globale"
+                                                                        onClick={() => {
+                                                                            const corrected = window.prompt('Nom officiel de la valeur :', opt.name);
+                                                                            if (corrected === null) return;
+                                                                            runGovernanceMutation(
+                                                                                `opt-promote-${opt.id}`,
+                                                                                `mutation($id: ID!, $correctedName: String) { adminPromoteOptionToGlobal(entityType: "OPTION", id: $id, correctedName: $correctedName) }`,
+                                                                                { id: opt.id, correctedName: corrected },
+                                                                                '🌟 Valeur promue en Officiel.'
+                                                                            );
+                                                                        }}
+                                                                        style={{ background: '#dcfce7', color: '#166534', border: '1px solid #86efac', borderRadius: '4px', padding: '1px 6px', fontSize: '10px', fontWeight: 700, cursor: 'pointer' }}
+                                                                    >
+                                                                        ★ Global
+                                                                    </button>
+                                                                    {candidateTargetOpts.length > 0 && (
+                                                                        <>
+                                                                            <select
+                                                                                value={mergeTargetByOption[opt.id] || ''}
+                                                                                onChange={(e) => setMergeTargetByOption(prev => ({ ...prev, [opt.id]: e.target.value }))}
+                                                                                style={{ fontSize: '10px', padding: '1px 4px', borderRadius: '4px', border: '1px solid #cbd5e1' }}
+                                                                            >
+                                                                                <option value="">Fusionner...</option>
+                                                                                {candidateTargetOpts.map((co: any) => (
+                                                                                    <option key={co.id} value={co.id}>{co.name}</option>
+                                                                                ))}
+                                                                            </select>
+                                                                            {mergeTargetByOption[opt.id] && (
+                                                                                <button
+                                                                                    onClick={() => runGovernanceMutation(
+                                                                                        `opt-merge-${opt.id}`,
+                                                                                        `mutation($src: ID!, $tgt: ID!) { adminMergeOptionValue(sourceOptionId: $src, targetOptionId: $tgt, addAlias: true) }`,
+                                                                                        { src: opt.id, tgt: mergeTargetByOption[opt.id] },
+                                                                                        '🔀 Valeur fusionnée !'
+                                                                                    )}
+                                                                                    style={{ background: '#0369a1', color: '#fff', border: 'none', borderRadius: '4px', padding: '1px 6px', fontSize: '10px', cursor: 'pointer' }}
+                                                                                >
+                                                                                    OK
+                                                                                </button>
+                                                                            )}
+                                                                        </>
+                                                                    )}
+                                                                </>
+                                                            )}
+                                                        </div>
+                                                    );
+                                                })}
+                                            </div>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        </div>
+                    )}
 
                     {/* ── 5. OFFICIAL VARIANTS + SELLER OFFERS — UNIFIED VIEW (Phase 1 & 3) ── */}
                     <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '16px', padding: '20px' }}>

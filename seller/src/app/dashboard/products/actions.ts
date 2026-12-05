@@ -41,6 +41,8 @@ export async function createProductAction(prevState: any, formData: FormData) {
     const condition = (formData.get('condition') as string) || 'NEW';
     const isDraft = formData.get('isDraft') === 'true';
     const approvalStatus = (formData.get('approvalStatus') as string) || (isDraft ? 'draft' : 'pending');
+    const proposedCategoryName = (formData.get('proposedCategoryName') as string) || undefined;
+    const proposedParentCollectionId = (formData.get('proposedParentCollectionId') as string) || undefined;
 
     // Multi-variants & Option Groups parsing
     const rawOptionGroups = formData.get('optionGroups') as string;
@@ -103,6 +105,9 @@ export async function createProductAction(prevState: any, formData: FormData) {
                 condition,
                 isDraft,
                 approvalStatus,
+                ...(draftId && draftId.trim() !== '' && draftId !== 'undefined' && draftId !== 'null' ? { draftId } : {}),
+                ...(proposedCategoryName ? { proposedCategoryName } : {}),
+                ...(proposedParentCollectionId ? { proposedParentCollectionId } : {}),
             },
         } as any, { useAuthToken: true });
 
@@ -162,6 +167,8 @@ export async function updateProductAction(prevState: any, formData: FormData) {
     const deliveryTimeValue = formData.get('deliveryTimeValue') ? parseInt(formData.get('deliveryTimeValue') as string) : undefined;
     const deliveryTimeUnit = formData.get('deliveryTimeUnit') as string || undefined;
     const condition = formData.get('condition') as string || undefined;
+    const proposedCategoryName = (formData.get('proposedCategoryName') as string) || undefined;
+    const proposedParentCollectionId = (formData.get('proposedParentCollectionId') as string) || undefined;
 
     // Multi-variants parsing
     const rawVariants = formData.get('variants') as string;
@@ -204,6 +211,8 @@ export async function updateProductAction(prevState: any, formData: FormData) {
                 deliveryTimeValue,
                 deliveryTimeUnit,
                 condition,
+                ...(proposedCategoryName ? { proposedCategoryName } : {}),
+                ...(proposedParentCollectionId ? { proposedParentCollectionId } : {}),
             },
         } as any, { useAuthToken: true });
 
@@ -298,3 +307,27 @@ export async function tagProductWithVariantOffersAction(input: any) {
 
 
 
+
+/**
+ * Server Action: fetch the option groups visible to the logged-in vendor.
+ * The auth cookie is httpOnly, so it can only be read server-side. Client components
+ * must therefore go through this action to get VENDOR-scoped groups (and shared ones).
+ */
+export async function getMyOptionGroupsAction(collectionId?: string) {
+    try {
+        const { query } = await import('@/lib/vendure/api');
+        const res = await query(
+            `query GetGlobalOptionGroups($collectionId: ID, $includeVendorScope: Boolean) {
+                getGlobalOptionGroups(collectionId: $collectionId, includeVendorScope: $includeVendorScope) {
+                    id code name scope moderationStatus
+                    options { id code name scope moderationStatus }
+                }
+            }`,
+            { collectionId: collectionId || undefined, includeVendorScope: true },
+            { useAuthToken: true },
+        );
+        return { success: true, groups: (res.data as any)?.getGlobalOptionGroups || [] };
+    } catch (e: any) {
+        return { success: false, groups: [], error: e.message };
+    }
+}

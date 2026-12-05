@@ -17,12 +17,24 @@ interface CategoryCheckboxTreeProps {
     collectionTree: CollectionNode[];
     selectedIds: string[];
     onChange: (ids: string[]) => void;
+    isProposingCategory?: boolean;
+    onToggleProposeCategory?: (active: boolean) => void;
+    proposedCategoryName?: string;
+    onProposedCategoryNameChange?: (name: string) => void;
+    categorySuggestions?: Array<{ id: string; name: string; slug: string; parentName?: string; score: number }>;
+    onSelectSuggestedCategory?: (id: string, name: string) => void;
 }
 
 export default function CategoryCheckboxTree({
     collectionTree,
     selectedIds,
     onChange,
+    isProposingCategory,
+    onToggleProposeCategory,
+    proposedCategoryName = '',
+    onProposedCategoryNameChange,
+    categorySuggestions = [],
+    onSelectSuggestedCategory,
 }: CategoryCheckboxTreeProps) {
     const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
     const [searchQuery, setSearchQuery] = useState('');
@@ -251,38 +263,99 @@ export default function CategoryCheckboxTree({
                 )}
             </div>
 
-            {/* ── Autre catégorie ── */}
-            <div className="border-t pt-3 space-y-2">
-                <div className="flex items-center gap-2 py-1 px-2">
-                    <div className="w-6 shrink-0" />
-                    <Checkbox
-                        id="category-autre"
-                        checked={autreChecked || showAutreInput}
-                        onCheckedChange={(checked: boolean | 'indeterminate') => handleAutreCheckboxChange(checked === true)}
-                        className="rounded border-dashed border-primary/50 focus-visible:ring-primary/20 shrink-0"
-                    />
-                    <label htmlFor="category-autre" className="flex items-center gap-2 text-sm cursor-pointer flex-grow py-0.5">
-                        <Plus className="w-4 h-4 text-primary/60 shrink-0" />
-                        <span className={(autreChecked || showAutreInput) ? 'font-bold text-primary' : 'text-muted-foreground italic'}>
-                            Autre catégorie{autreId ? ` : ${autreId.replace('autre:', '')}` : ''}
+            {/* ── Autre catégorie (Proposer) ── */}
+            <div className="border-t pt-3 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                    <Button
+                        type="button"
+                        size="sm"
+                        onClick={() => {
+                            if (onToggleProposeCategory) {
+                                onToggleProposeCategory(!isProposingCategory);
+                            } else {
+                                handleAutreCheckboxChange(!(autreChecked || showAutreInput));
+                            }
+                        }}
+                        className="h-8 px-3.5 text-xs font-bold rounded-xl bg-primary text-primary-foreground hover:bg-primary/90 shadow-xs cursor-pointer flex items-center gap-1.5"
+                    >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Autre catégorie (Proposer)</span>
+                    </Button>
+                    {(isProposingCategory && proposedCategoryName.trim()) && (
+                        <span className="text-[11px] font-bold text-primary">
+                            Proposée : « {proposedCategoryName.trim()} »
                         </span>
-                    </label>
+                    )}
                 </div>
-                {showAutreInput && (
-                    <div className="flex items-center gap-2 pl-14">
-                        <Input
-                            ref={autreInputRef}
-                            type="text"
-                            placeholder="Saisir le nom de la catégorie..."
-                            value={autreValue}
-                            onChange={(e) => setAutreValue(e.target.value)}
-                            onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), confirmAutreValue())}
-                            className="h-9 text-xs rounded-lg flex-1"
-                        />
-                        <Button type="button" size="sm" onClick={confirmAutreValue} className="h-9 px-3 text-[10px] font-bold uppercase">
-                            Valider
-                        </Button>
-                    </div>
+
+                {onToggleProposeCategory ? (
+                    isProposingCategory && (
+                        <div className="p-3 rounded-xl bg-primary/5 border border-primary/25 space-y-2">
+                            <div className="text-[11px] text-muted-foreground">
+                                <span className="font-semibold text-foreground">Catégorie parente (via l&apos;arbre ci-dessus) : </span>
+                                {selectedIds.filter(id => !id.startsWith('autre:')).length > 0 ? (
+                                    <span className="font-bold text-primary">
+                                        {(() => {
+                                            const realIds = selectedIds.filter(id => !id.startsWith('autre:'));
+                                            const lastId = realIds[realIds.length - 1];
+                                            const findName = (nodes: CollectionNode[]): string | null => {
+                                                for (const n of nodes) {
+                                                    if (n.id === lastId) return n.name;
+                                                    if (n.children) {
+                                                        const found = findName(n.children);
+                                                        if (found) return found;
+                                                    }
+                                                }
+                                                return null;
+                                            };
+                                            return findName(collectionTree) || `Catégorie #${lastId}`;
+                                        })()}
+                                    </span>
+                                ) : (
+                                    <span className="italic">Racine (cochez une catégorie ci-dessus si c&apos;est une sous-catégorie)</span>
+                                )}
+                            </div>
+                            <Input
+                                type="text"
+                                placeholder="Nom de la nouvelle catégorie (ex: Montres connectées GPS)..."
+                                value={proposedCategoryName}
+                                onChange={(e) => onProposedCategoryNameChange?.(e.target.value)}
+                                className="h-9 text-xs rounded-lg bg-background"
+                            />
+                            {categorySuggestions.length > 0 && (
+                                <div className="flex flex-wrap items-center gap-1.5 text-[11px] pt-0.5">
+                                    <span className="text-amber-700 font-semibold">Catégorie existante proche :</span>
+                                    {categorySuggestions.map((s) => (
+                                        <button
+                                            key={s.id}
+                                            type="button"
+                                            onClick={() => onSelectSuggestedCategory?.(s.id, s.name)}
+                                            className="px-2.5 py-1 rounded-md bg-amber-500/15 text-amber-800 border border-amber-500/30 font-semibold hover:bg-amber-500/25 cursor-pointer"
+                                        >
+                                            {s.parentName ? `${s.parentName} > ` : ''}{s.name} (Utiliser)
+                                        </button>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+                    )
+                ) : (
+                    showAutreInput && (
+                        <div className="flex items-center gap-2">
+                            <Input
+                                ref={autreInputRef}
+                                type="text"
+                                placeholder="Saisir le nom de la catégorie..."
+                                value={autreValue}
+                                onChange={(e) => setAutreValue(e.target.value)}
+                                onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), confirmAutreValue())}
+                                className="h-9 text-xs rounded-lg flex-1"
+                            />
+                            <Button type="button" size="sm" onClick={confirmAutreValue} className="h-9 px-3 text-[10px] font-bold uppercase">
+                                Valider
+                            </Button>
+                        </div>
+                    )
                 )}
             </div>
 

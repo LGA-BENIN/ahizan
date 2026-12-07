@@ -1185,6 +1185,7 @@ export function ProductListComponent() {
     const [sortBy, setSortBy] = useState<'created_desc' | 'created_asc' | 'name_asc' | 'name_desc' | 'price_asc' | 'price_desc' | 'promo_first' | 'variants_desc'>('created_desc');
     const [currentPage, setCurrentPage] = useState(1);
     const [itemsPerPage, setItemsPerPage] = useState(25);
+    const [loadLimit, setLoadLimit] = useState<number>(100);
     const [expandedProductId, setExpandedProductId] = useState<string | null>(null);
     const [isAiAssistantOpen, setIsAiAssistantOpen] = useState(false);
     const [aiAssistantProductId, setAiAssistantProductId] = useState<string | null>(null);
@@ -1335,8 +1336,9 @@ export function ProductListComponent() {
 
     // Fetch Products
     const { data: productsData, isLoading: isLoadingProducts, error: productsError } = useQuery({
-        queryKey: ['marketplaceProducts'],
-        queryFn: () => fetchGraphQL(GET_MARKETPLACE_PRODUCTS, { options: { take: 500, sort: { createdAt: 'DESC' } } }),
+        queryKey: ['marketplaceProducts', loadLimit],
+        queryFn: () => fetchGraphQL(GET_MARKETPLACE_PRODUCTS, { options: { take: loadLimit, sort: { updatedAt: 'DESC' } } }),
+        staleTime: 15_000,
     });
 
     // Fetch Collections
@@ -1404,7 +1406,7 @@ export function ProductListComponent() {
                 }
             }
             if (Object.keys(initialMap).length > 0) {
-                setOffersMap(prev => ({ ...initialMap, ...prev }));
+                setOffersMap(prev => ({ ...prev, ...initialMap }));
             }
         }
     }, [productsData]);
@@ -1675,7 +1677,7 @@ export function ProductListComponent() {
                 ean: variables.ean || null,
                 collectionIds: variables.collectionIds || null,
                 facetValueIds: variables.facetValueIds || null,
-                approveVendorOffer: variables.approveVendorOffer !== undefined ? variables.approveVendorOffer : false,
+                approveVendorOffer: variables.approveVendorOffer !== undefined ? variables.approveVendorOffer : true,
             }),
         onSuccess: async (data: any, variables: any) => {
             queryClient.invalidateQueries({ queryKey: ['marketplaceProducts'] });
@@ -2175,7 +2177,7 @@ export function ProductListComponent() {
                     ean: officialEan.trim() || undefined,
                     collectionIds: officialCollectionIds.length > 0 ? officialCollectionIds : undefined,
                     facetValueIds: officialFacetValueIds.length > 0 ? officialFacetValueIds : undefined,
-                    approveVendorOffer: false, // Moderated precisely in Step 2!
+                    approveVendorOffer: true, // Auto-approve vendor's offers when product is validated!
                     optionGroups: appliedAiOptionGroups.length > 0 ? appliedAiOptionGroups : undefined,
                     variantsMatrix: appliedAiVariantsMatrix.length > 0 ? appliedAiVariantsMatrix : undefined,
                     selectedImages: formattedReviewImages.length > 0 ? formattedReviewImages : undefined,
@@ -3272,7 +3274,15 @@ export function ProductListComponent() {
 
                                                     {/* Status Badge */}
                                                     <td style={{ padding: '12px 18px' }}>
-                                                        {isPending ? (
+                                                        {product.customFields?.approvalStatus === 'draft' ? (
+                                                            <span style={{ background: '#f1f5f9', color: '#475569', border: '1px solid #cbd5e1', padding: '3px 8px', borderRadius: '12px', fontSize: '11px', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                                                                Brouillon
+                                                            </span>
+                                                        ) : (product.customFields?.approvalStatus === 'correction_requested' || product.customFields?.approvalStatus === 'needs_information') ? (
+                                                            <span style={{ background: '#fef3c7', color: '#92400e', border: '1px solid #fde68a', padding: '3px 8px', borderRadius: '12px', fontSize: '11px', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                                                                Correction demandée
+                                                            </span>
+                                                        ) : isPending ? (
                                                             <span style={{ background: '#fef3c7', color: '#92400e', border: '1px solid #fde68a', padding: '3px 8px', borderRadius: '12px', fontSize: '11px', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
                                                                 En attente
                                                             </span>
@@ -3941,6 +3951,15 @@ export function ProductListComponent() {
                                 </button>
                                 
                                 <span style={{ fontSize: '12px', fontWeight: 700, color: '#0f172a', padding: '0 4px' }}>
+                                    {(productsData?.products?.totalItems || 0) > loadLimit && (
+                                        <button
+                                            type="button"
+                                            onClick={() => setLoadLimit(500)}
+                                            style={{ padding: '5px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', background: '#f8fafc', fontSize: '11px', fontWeight: 700, cursor: 'pointer', color: '#0369a1' }}
+                                        >
+                                            Tout charger ({productsData?.products?.totalItems})
+                                        </button>
+                                    )}
                                     Page {currentPage} / {totalPages}
                                 </span>
 
@@ -4095,7 +4114,12 @@ export function ProductListComponent() {
                                     </button>
                                     <button
                                         type="button"
-                                        onClick={() => setReviewDecision('approved_vendor')}
+                                        onClick={() => {
+                                            setReviewDecision('approved_vendor');
+                                            if (reviewProduct?.name && !regraftSearchTerm) {
+                                                handleSearchTargetProducts(reviewProduct.name.split(' ').slice(0, 3).join(' '));
+                                            }
+                                        }}
                                         style={{
                                             padding: '12px 14px', borderRadius: '10px', border: 'none', fontSize: '13px', fontWeight: 800, cursor: 'pointer',
                                             background: reviewDecision === 'approved_vendor' ? '#ffffff' : 'transparent',
@@ -4275,7 +4299,7 @@ export function ProductListComponent() {
                                                                 <div style={{ flex: 1, minWidth: '220px' }}>
                                                                     <div style={{ fontSize: '13px', fontWeight: 700, color: '#0f172a' }}>{v.name || reviewProduct.name}</div>
                                                                     <div style={{ fontSize: '12px', color: '#475569', marginTop: '2px' }}>
-                                                                        Prix : <strong>{Math.round((v.price || 0) / 100).toLocaleString('fr-FR')} FCFA</strong> • Stock : <strong>{v.stockOnHand ?? 0}</strong>
+                                                                        Prix : <strong>{Math.round(v.price || 0).toLocaleString('fr-FR')} FCFA</strong> • Stock : <strong>{v.stockOnHand ?? 0}</strong>
                                                                         {v.sku ? ` • SKU : ${v.sku}` : ''}
                                                                     </div>
                                                                     {activeGroups.length > 0 && (
@@ -4650,7 +4674,7 @@ export function ProductListComponent() {
                                                         return (
                                                             <div
                                                                 key={prod.id}
-                                                                onClick={() => setSelectedTargetProduct(prod)}
+                                                                onClick={() => { setSelectedTargetProduct(prod); setSelectedTargetVariantId(null); }}
                                                                 style={{
                                                                     padding: '10px 14px', borderRadius: '10px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'space-between',
                                                                     background: isSelected ? '#eff6ff' : '#ffffff',

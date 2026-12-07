@@ -368,6 +368,14 @@ export default function ProductListTable({ initialProducts, collectionTree }: Pr
                                                             badgeLabel = 'En ligne';
                                                             badgeClass = 'bg-green-50 text-green-700 border-green-100 dark:bg-green-950/20 dark:text-green-400';
                                                             circleClass = 'text-green-500';
+                                                        } else if (status === 'approved') {
+                                                            badgeLabel = 'Fiche validée (offre en attente)';
+                                                            badgeClass = 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/20 dark:text-emerald-400';
+                                                            circleClass = 'text-emerald-500';
+                                                        } else if (status === 'suspended') {
+                                                            badgeLabel = 'Suspendu';
+                                                            badgeClass = 'bg-orange-50 text-orange-700 border-orange-200 dark:bg-orange-950/20 dark:text-orange-400';
+                                                            circleClass = 'text-orange-500';
                                                         } else if (status === 'rejected') {
                                                             badgeLabel = 'Rejeté';
                                                             badgeClass = 'bg-red-50 text-red-700 border-red-100 dark:bg-red-950/20 dark:text-red-400';

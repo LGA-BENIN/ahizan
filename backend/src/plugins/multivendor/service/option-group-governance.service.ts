@@ -488,11 +488,106 @@ export class OptionGroupGovernanceService {
         await this.connection.rawConnection.query(
             `UPDATE product_option
              SET "customFieldsModerationstatus" = 'PENDING', "updatedAt" = NOW()
-             WHERE "customFieldsSourceproductid" = $1
+             WHERE ("customFieldsSourceproductid" = $1
+                    OR "groupId" IN (SELECT "productOptionGroupId" FROM product_option_groups_product_option_group WHERE "productId" = $1))
                AND "customFieldsModerationstatus" = 'DRAFT'
                AND COALESCE("customFieldsScope", 'GLOBAL') != 'GLOBAL'`,
             [pid],
         );
+        // Clean up unused DRAFT options/groups created for this product (0 variants using them)
+        await this.connection.rawConnection.query(
+            `UPDATE product_option SET "deletedAt" = NOW(), "updatedAt" = NOW()
+             WHERE "customFieldsSourceproductid" = $1
+               AND "customFieldsModerationstatus" = 'DRAFT'
+               AND COALESCE("customFieldsScope", 'GLOBAL') != 'GLOBAL'
+               AND "deletedAt" IS NULL
+               AND NOT EXISTS (SELECT 1 FROM product_variant_options_product_option pvo WHERE pvo."productOptionId" = product_option.id)`,
+            [pid],
+        ).catch(() => null);
+        await this.connection.rawConnection.query(
+            `UPDATE product_option_group SET "deletedAt" = NOW(), "updatedAt" = NOW()
+             WHERE "customFieldsSourceproductid" = $1
+               AND "customFieldsModerationstatus" = 'DRAFT'
+               AND COALESCE("customFieldsScope", 'GLOBAL') != 'GLOBAL'
+               AND "deletedAt" IS NULL
+               AND NOT EXISTS (SELECT 1 FROM product_option po WHERE po."groupId" = product_option_group.id AND po."deletedAt" IS NULL)`,
+            [pid],
+        ).catch(() => null);
+    }
+
+    /**
+     * When a product is rejected by admin, newly proposed options/groups created for this product
+     * (not already GLOBAL or APPROVED) are marked REJECTED and detached from the product so the
+     * seller does not see invalid proposals pre-selected on retry. Existing official options stay intact.
+     */
+    async rejectProposedOptionsForProduct(ctx: RequestContext, productId: string | number): Promise<void> {
+        const pid = Number(productId);
+        if (!pid) return;
+
+        // Immediately soft-delete newly proposed options created for this product (if not used by any other product),
+        // and detach them from this product's variants so they never clutter the DB or reappear on retry.
+        const rejectedOpts = await this.connection.rawConnection.query(
+            `UPDATE product_option
+             SET "customFieldsModerationstatus" = 'REJECTED',
+                 "deletedAt" = CASE
+                     WHEN NOT EXISTS (
+                         SELECT 1 FROM product_variant_options_product_option pvo
+                         INNER JOIN product_variant pv ON pv.id = pvo."productVariantId"
+                         WHERE pvo."productOptionId" = product_option.id
+                           AND pv."productId" != $1
+                           AND pv."deletedAt" IS NULL
+                     ) THEN NOW()
+                     ELSE "deletedAt"
+                 END,
+                 "updatedAt" = NOW()
+             WHERE "customFieldsSourceproductid" = $1
+               AND COALESCE("customFieldsScope", 'GLOBAL') != 'GLOBAL'
+               AND COALESCE("customFieldsModerationstatus", 'APPROVED') != 'APPROVED'
+               AND "deletedAt" IS NULL
+             RETURNING id`,
+            [pid],
+        ).catch(() => []);
+
+        const optRows = Array.isArray(rejectedOpts?.[0]) ? rejectedOpts[0] : (rejectedOpts || []);
+        const optIds = optRows.map((r: any) => Number(r.id)).filter(Boolean);
+        if (optIds.length > 0) {
+            await this.connection.rawConnection.query(
+                `DELETE FROM product_variant_options_product_option
+                 WHERE "productOptionId" = ANY($1::int[])
+                   AND "productVariantId" IN (SELECT id FROM product_variant WHERE "productId" = $2)`,
+                [optIds, pid],
+            ).catch(() => null);
+        }
+
+        const rejectedGroups = await this.connection.rawConnection.query(
+            `UPDATE product_option_group
+             SET "customFieldsModerationstatus" = 'REJECTED',
+                 "deletedAt" = CASE
+                     WHEN NOT EXISTS (
+                         SELECT 1 FROM product_option_groups_product_option_group pg
+                         WHERE pg."productOptionGroupId" = product_option_group.id
+                           AND pg."productId" != $1
+                     ) THEN NOW()
+                     ELSE "deletedAt"
+                 END,
+                 "updatedAt" = NOW()
+             WHERE "customFieldsSourceproductid" = $1
+               AND COALESCE("customFieldsScope", 'GLOBAL') != 'GLOBAL'
+               AND COALESCE("customFieldsModerationstatus", 'APPROVED') != 'APPROVED'
+               AND "deletedAt" IS NULL
+             RETURNING id`,
+            [pid],
+        ).catch(() => []);
+
+        const grpRows = Array.isArray(rejectedGroups?.[0]) ? rejectedGroups[0] : (rejectedGroups || []);
+        const grpIds = grpRows.map((r: any) => Number(r.id)).filter(Boolean);
+        if (grpIds.length > 0) {
+            await this.connection.rawConnection.query(
+                `DELETE FROM product_option_groups_product_option_group
+                 WHERE "productId" = $1 AND "productOptionGroupId" = ANY($2::int[])`,
+                [pid, grpIds],
+            ).catch(() => null);
+        }
     }
 
     /**
@@ -573,7 +668,7 @@ export class OptionGroupGovernanceService {
     async getPendingGovernanceItems(ctx: RequestContext, statusFilter?: string): Promise<{ groups: any[]; options: any[] }> {
         const lang = ctx.languageCode || 'fr';
         const statusClause = statusFilter && statusFilter !== 'ALL'
-            ? `AND COALESCE(pog."customFieldsModerationstatus", 'APPROVED') = $2`
+            ? `AND COALESCE(pog."customFieldsModerationstatus", 'APPROVED') = $2 AND COALESCE(pog."customFieldsScope", 'GLOBAL') != 'GLOBAL'`
             : `AND (COALESCE(pog."customFieldsModerationstatus", 'APPROVED') IN ('PENDING', 'DRAFT') OR COALESCE(pog."customFieldsScope", 'GLOBAL') != 'GLOBAL')`;
 
         const grpParams: any[] = [lang];
@@ -600,7 +695,7 @@ export class OptionGroupGovernanceService {
         );
 
         const optStatusClause = statusFilter && statusFilter !== 'ALL'
-            ? `AND COALESCE(po."customFieldsModerationstatus", 'APPROVED') = $2`
+            ? `AND COALESCE(po."customFieldsModerationstatus", 'APPROVED') = $2 AND COALESCE(po."customFieldsScope", 'GLOBAL') != 'GLOBAL'`
             : `AND (COALESCE(po."customFieldsModerationstatus", 'APPROVED') IN ('PENDING', 'DRAFT') OR COALESCE(po."customFieldsScope", 'GLOBAL') != 'GLOBAL')`;
 
         const options = await this.connection.rawConnection.query(
@@ -663,6 +758,15 @@ export class OptionGroupGovernanceService {
                     customFields: { scope: params.scope, moderationStatus: 'APPROVED' },
                 } as any);
             } else {
+                const parentRows = await this.connection.getRepository(txCtx, ProductOption).query(
+                    `SELECT COALESCE(pog."customFieldsScope", 'GLOBAL') AS scope
+                     FROM product_option po INNER JOIN product_option_group pog ON pog.id = po."groupId"
+                     WHERE po.id = $1`,
+                    [idNum],
+                );
+                if (parentRows[0] && parentRows[0].scope !== 'GLOBAL') {
+                    throw new Error("Promotion impossible : le groupe de cette valeur n'est pas encore GLOBAL. Promouvez d'abord le groupe (ou fusionnez la valeur dans un groupe officiel).");
+                }
                 await this.productOptionService.update(txCtx, {
                     id: idNum,
                     ...(cleanName ? { translations: [{ languageCode: lang, name: cleanName }] } : {}),
@@ -739,6 +843,9 @@ export class OptionGroupGovernanceService {
                         const coll = await collRepo.findOne({ where: { id: collId as any } });
                         if (coll) {
                             const existingIds: string[] = ((coll as any).customFields?.allowedOptionGroupIds || []).map(String);
+                            // An EMPTY list means "all global groups allowed" for this category.
+                            // Appending to it would silently HIDE every other global group (Taille, Couleur...).
+                            if (existingIds.length === 0) continue;
                             if (!existingIds.includes(String(idNum))) {
                                 await this.collectionService.update(txCtx, {
                                     id: coll.id,
@@ -749,6 +856,15 @@ export class OptionGroupGovernanceService {
                     }
                 }
             } else {
+                const parentRows = await this.connection.getRepository(txCtx, ProductOption).query(
+                    `SELECT COALESCE(pog."customFieldsScope", 'GLOBAL') AS scope
+                     FROM product_option po INNER JOIN product_option_group pog ON pog.id = po."groupId"
+                     WHERE po.id = $1`,
+                    [idNum],
+                );
+                if (parentRows[0] && parentRows[0].scope !== 'GLOBAL') {
+                    throw new Error("Promotion impossible : le groupe de cette valeur n'est pas encore GLOBAL. Promouvez d'abord le groupe (ou fusionnez la valeur dans un groupe officiel).");
+                }
                 await this.productOptionService.update(txCtx, {
                     id: idNum,
                     ...(cleanName ? { translations: [{ languageCode: lang, name: cleanName }] } : {}),
@@ -779,8 +895,10 @@ export class OptionGroupGovernanceService {
         const lang = ctx.languageCode || 'fr';
         let affectedProductIds: number[] = [];
 
-        await this.connection.withTransaction(ctx, async () => {
-            const srcRows = await this.connection.rawConnection.query(
+        await this.connection.withTransaction(ctx, async (txCtx) => {
+            // All queries below MUST go through the transaction (a failure rolls everything back).
+            const txq = (sql: string, qp?: any[]) => this.connection.getRepository(txCtx, ProductOption).query(sql, qp);
+            const srcRows = await txq(
                 `SELECT po.id, po.code, po."groupId", po."customFieldsAliases" AS aliases,
                         COALESCE(pot.name, po.code) AS name
                  FROM product_option po
@@ -788,7 +906,7 @@ export class OptionGroupGovernanceService {
                  WHERE po.id = $1 AND po."deletedAt" IS NULL`,
                 [srcId, lang],
             );
-            const tgtRows = await this.connection.rawConnection.query(
+            const tgtRows = await txq(
                 `SELECT po.id, po.code, po."groupId", po."customFieldsAliases" AS aliases,
                         COALESCE(pot.name, po.code) AS name
                  FROM product_option po
@@ -804,7 +922,7 @@ export class OptionGroupGovernanceService {
             const tgtOpt = tgtRows[0];
 
             // Find all variants using sourceOptionId
-            const variantRows = await this.connection.rawConnection.query(
+            const variantRows = await txq(
                 `SELECT pvo."productVariantId" AS "variantId", pv."productId"
                  FROM product_variant_options_product_option pvo
                  INNER JOIN product_variant pv ON pv.id = pvo."productVariantId"
@@ -814,18 +932,18 @@ export class OptionGroupGovernanceService {
             affectedProductIds = Array.from(new Set(variantRows.map((r: any) => Number(r.productId)).filter(Boolean)));
 
             for (const vr of variantRows) {
-                await this.connection.rawConnection.query(
+                await txq(
                     `INSERT INTO product_variant_options_product_option ("productVariantId", "productOptionId")
                      VALUES ($1, $2) ON CONFLICT DO NOTHING`,
                     [vr.variantId, tgtId],
                 );
-                await this.connection.rawConnection.query(
+                await txq(
                     `DELETE FROM product_variant_options_product_option
                      WHERE "productVariantId" = $1 AND "productOptionId" = $2`,
                     [vr.variantId, srcId],
                 );
                 if (vr.productId) {
-                    await this.connection.rawConnection.query(
+                    await txq(
                         `INSERT INTO product_option_groups_product_option_group ("productId", "productOptionGroupId")
                          VALUES ($1, $2) ON CONFLICT DO NOTHING`,
                         [vr.productId, tgtOpt.groupId],
@@ -842,14 +960,14 @@ export class OptionGroupGovernanceService {
                     ...srcAliases,
                     srcOpt.name,
                 ].map((a) => a.trim()).filter(Boolean)));
-                await this.connection.rawConnection.query(
+                await txq(
                     `UPDATE product_option SET "customFieldsAliases" = $1, "updatedAt" = NOW() WHERE id = $2`,
                     [mergedAliases.join(','), tgtId],
                 );
             }
 
             // Soft-delete source option and record mergedIntoId
-            await this.connection.rawConnection.query(
+            await txq(
                 `UPDATE product_option
                  SET "deletedAt" = NOW(), "customFieldsMergedintoid" = $1, "updatedAt" = NOW()
                  WHERE id = $2`,
@@ -880,8 +998,10 @@ export class OptionGroupGovernanceService {
         const lang = ctx.languageCode || 'fr';
         let affectedProductIds: number[] = [];
 
-        await this.connection.withTransaction(ctx, async () => {
-            const srcRows = await this.connection.rawConnection.query(
+        await this.connection.withTransaction(ctx, async (txCtx) => {
+            // All queries below MUST go through the transaction (a failure rolls everything back).
+            const txq = (sql: string, qp?: any[]) => this.connection.getRepository(txCtx, ProductOption).query(sql, qp);
+            const srcRows = await txq(
                 `SELECT pog.id, pog.code, pog."customFieldsAliases" AS aliases,
                         pog."customFieldsCreatedbyvendorid" AS "createdByVendorId",
                         pog."customFieldsAllowedvendorids" AS "allowedVendorIds",
@@ -891,7 +1011,7 @@ export class OptionGroupGovernanceService {
                  WHERE pog.id = $1 AND pog."deletedAt" IS NULL`,
                 [srcId, lang],
             );
-            const tgtRows = await this.connection.rawConnection.query(
+            const tgtRows = await txq(
                 `SELECT pog.id, pog.code, pog."customFieldsAliases" AS aliases,
                         pog."customFieldsCreatedbyvendorid" AS "createdByVendorId",
                         pog."customFieldsAllowedvendorids" AS "allowedVendorIds",
@@ -908,20 +1028,32 @@ export class OptionGroupGovernanceService {
             const srcGroup = srcRows[0];
             const tgtGroup = tgtRows[0];
 
+            // 0. Guard: refuse to merge when one product uses BOTH groups, otherwise a variant could end up
+            //    with two options of the same group (breaks Vendure's one-option-per-group rule).
+            const conflictRows = await txq(
+                `SELECT DISTINCT a."productId" FROM product_option_groups_product_option_group a
+                 INNER JOIN product_option_groups_product_option_group b ON b."productId" = a."productId"
+                 WHERE a."productOptionGroupId" = $1 AND b."productOptionGroupId" = $2`,
+                [srcId, tgtId],
+            );
+            if (conflictRows.length > 0) {
+                throw new Error(`Fusion impossible : ${conflictRows.length} produit(s) utilisent à la fois les deux groupes (ex. produit #${conflictRows[0].productId}). Corrigez d'abord ces produits.`);
+            }
+
             // 1. Reassign Product <-> OptionGroup links
-            const prodLinks = await this.connection.rawConnection.query(
+            const prodLinks = await txq(
                 `SELECT "productId" FROM product_option_groups_product_option_group WHERE "productOptionGroupId" = $1`,
                 [srcId],
             );
             affectedProductIds = prodLinks.map((r: any) => Number(r.productId)).filter(Boolean);
 
             for (const pl of prodLinks) {
-                await this.connection.rawConnection.query(
+                await txq(
                     `INSERT INTO product_option_groups_product_option_group ("productId", "productOptionGroupId")
                      VALUES ($1, $2) ON CONFLICT DO NOTHING`,
                     [pl.productId, tgtId],
                 );
-                await this.connection.rawConnection.query(
+                await txq(
                     `DELETE FROM product_option_groups_product_option_group
                      WHERE "productId" = $1 AND "productOptionGroupId" = $2`,
                     [pl.productId, srcId],
@@ -929,14 +1061,14 @@ export class OptionGroupGovernanceService {
             }
 
             // 2. Reconcile child options of srcGroup with tgtGroup
-            const srcOptions = await this.connection.rawConnection.query(
+            const srcOptions = await txq(
                 `SELECT po.id, po.code, po."customFieldsAliases" AS aliases, COALESCE(pot.name, po.code) AS name
                  FROM product_option po
                  LEFT JOIN product_option_translation pot ON pot."baseId" = po.id AND pot."languageCode" = $2
                  WHERE po."groupId" = $1 AND po."deletedAt" IS NULL`,
                 [srcId, lang],
             );
-            const tgtOptions = await this.connection.rawConnection.query(
+            const tgtOptions = await txq(
                 `SELECT po.id, po.code, po."customFieldsAliases" AS aliases, COALESCE(pot.name, po.code) AS name
                  FROM product_option po
                  LEFT JOIN product_option_translation pot ON pot."baseId" = po.id AND pot."languageCode" = $2
@@ -953,38 +1085,40 @@ export class OptionGroupGovernanceService {
 
                 if (matchedTgt) {
                     // Reassign variants from so.id -> matchedTgt.id
-                    const vRows = await this.connection.rawConnection.query(
+                    const vRows = await txq(
                         `SELECT "productVariantId" FROM product_variant_options_product_option WHERE "productOptionId" = $1`,
                         [so.id],
                     );
                     for (const vr of vRows) {
-                        await this.connection.rawConnection.query(
+                        await txq(
                             `INSERT INTO product_variant_options_product_option ("productVariantId", "productOptionId")
                              VALUES ($1, $2) ON CONFLICT DO NOTHING`,
                             [vr.productVariantId, matchedTgt.id],
                         );
-                        await this.connection.rawConnection.query(
+                        await txq(
                             `DELETE FROM product_variant_options_product_option WHERE "productVariantId" = $1 AND "productOptionId" = $2`,
                             [vr.productVariantId, so.id],
                         );
                     }
-                    const newAliases = Array.from(new Set([...parseListField(matchedTgt.aliases), so.name].filter(Boolean)));
-                    await this.connection.rawConnection.query(
+                    const newAliases = Array.from(new Set([...parseListField(matchedTgt.aliases), ...parseListField(so.aliases), so.name].filter(Boolean)));
+                    matchedTgt.aliases = [...parseListField(matchedTgt.aliases), so.name].join(',');
+                    await txq(
                         `UPDATE product_option SET "customFieldsAliases" = $1, "updatedAt" = NOW() WHERE id = $2`,
                         [newAliases.join(','), matchedTgt.id],
                     );
-                    await this.connection.rawConnection.query(
+                    await txq(
                         `UPDATE product_option SET "deletedAt" = NOW(), "customFieldsMergedintoid" = $1, "updatedAt" = NOW() WHERE id = $2`,
                         [matchedTgt.id, so.id],
                     );
                 } else {
                     // Move option to target group, ensuring unique code within target group and aligning scope
                     let newCode = so.code;
-                    if (tgtOptions.some((to: any) => to.code === newCode)) {
+                    if (tgtOptions.some((to: any) => String(to.code).toLowerCase() === String(newCode).toLowerCase())) {
                         newCode = `${so.code}-m${so.id}`;
                     }
+                    tgtOptions.push({ ...so, code: newCode });
                     if (tgtGroup.scope === 'GLOBAL') {
-                        await this.connection.rawConnection.query(
+                        await txq(
                             `UPDATE product_option
                              SET "groupId" = $1,
                                  code = $2,
@@ -994,12 +1128,12 @@ export class OptionGroupGovernanceService {
                              WHERE id = $3`,
                             [tgtId, newCode, so.id],
                         );
-                        await this.connection.rawConnection.query(
+                        await txq(
                             `INSERT INTO product_option_channels_channel ("productOptionId", "channelId") VALUES ($1, 1) ON CONFLICT DO NOTHING`,
                             [so.id],
                         );
                     } else {
-                        await this.connection.rawConnection.query(
+                        await txq(
                             `UPDATE product_option
                              SET "groupId" = $1,
                                  code = $2,
@@ -1020,10 +1154,16 @@ export class OptionGroupGovernanceService {
                     ...(tgtGroup.createdByVendorId ? [String(tgtGroup.createdByVendorId)] : []),
                     ...(srcGroup.createdByVendorId ? [String(srcGroup.createdByVendorId)] : []),
                 ].filter(Boolean)));
-                await this.productOptionGroupService.update(ctx, {
+                await this.productOptionGroupService.update(txCtx, {
                     id: tgtId,
                     customFields: { allowedVendorIds: combinedVendorIds },
                 } as any);
+                // Every option of the merged group must be visible to ALL the vendors now sharing the group.
+                await txq(
+                    `UPDATE product_option SET "customFieldsAllowedvendorids" = $1, "updatedAt" = NOW()
+                     WHERE "groupId" = $2 AND "deletedAt" IS NULL AND COALESCE("customFieldsScope", 'GLOBAL') = 'VENDOR'`,
+                    [combinedVendorIds.join(','), tgtId],
+                );
             }
 
             if (params.addAlias !== false) {
@@ -1034,14 +1174,14 @@ export class OptionGroupGovernanceService {
                     ...srcAliases,
                     srcGroup.name,
                 ].map((a) => a.trim()).filter(Boolean)));
-                await this.connection.rawConnection.query(
+                await txq(
                     `UPDATE product_option_group SET "customFieldsAliases" = $1, "updatedAt" = NOW() WHERE id = $2`,
                     [mergedAliases.join(','), tgtId],
                 );
             }
 
             // 4. Soft-delete source group
-            await this.connection.rawConnection.query(
+            await txq(
                 `UPDATE product_option_group
                  SET "deletedAt" = NOW(), "customFieldsMergedintoid" = $1, "updatedAt" = NOW()
                  WHERE id = $2`,
@@ -1384,6 +1524,11 @@ export class OptionGroupGovernanceService {
                 `UPDATE product_variant_translation SET name = $1, "updatedAt" = NOW() WHERE "baseId" = $2 AND "languageCode" = $3`,
                 [newName, v.id, lang],
             );
+            // Keep the storefront search index consistent with the new variant name.
+            await this.connection.rawConnection.query(
+                `UPDATE search_index_item SET "productVariantName" = $1 WHERE "productVariantId" = $2 AND "languageCode" = $3`,
+                [newName, v.id, lang],
+            ).catch(() => null);
         }
     }
 }

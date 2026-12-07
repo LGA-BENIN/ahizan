@@ -1019,7 +1019,7 @@ export class VendorAdminResolver {
     }
 
     @Mutation()
-    @Allow(Permission.Public)
+    @Allow(Permission.SuperAdmin, Permission.UpdateCatalog)
     async createVendor(
         @Ctx() ctx: RequestContext,
         @Args('input') input: any
@@ -1028,7 +1028,7 @@ export class VendorAdminResolver {
     }
 
     @Mutation()
-    @Allow(Permission.Public)
+    @Allow(Permission.SuperAdmin, Permission.UpdateCatalog)
     async updateVendorStatus(
         @Ctx() ctx: RequestContext,
         @Args('id') id: string,
@@ -1039,7 +1039,7 @@ export class VendorAdminResolver {
     }
 
     @Mutation()
-    @Allow(Permission.Public)
+    @Allow(Permission.SuperAdmin, Permission.UpdateCatalog)
     async updateVendor(
         @Ctx() ctx: RequestContext,
         @Args('id') id: string,
@@ -1049,7 +1049,7 @@ export class VendorAdminResolver {
     }
 
     @Mutation()
-    @Allow(Permission.Public)
+    @Allow(Permission.SuperAdmin)
     async deleteVendor(
         @Ctx() ctx: RequestContext,
         @Args('id') id: string,
@@ -1062,7 +1062,7 @@ export class VendorAdminResolver {
     // ---- Wallet Mutations ----
 
     @Mutation()
-    @Allow(Permission.Public)
+    @Allow(Permission.SuperAdmin)
     async creditVendorWallet(
         @Ctx() ctx: RequestContext,
         @Args('vendorId') vendorId: string,
@@ -1073,7 +1073,7 @@ export class VendorAdminResolver {
     }
 
     @Mutation()
-    @Allow(Permission.Public)
+    @Allow(Permission.SuperAdmin)
     async debitVendorWallet(
         @Ctx() ctx: RequestContext,
         @Args('vendorId') vendorId: string,
@@ -1276,7 +1276,7 @@ export class VendorAdminResolver {
     }
 
     @Mutation()
-    @Allow(Permission.Authenticated)
+    @Allow(Permission.SuperAdmin)
     async deleteMyVendorOrder(
         @Ctx() ctx: RequestContext,
         @Args('orderId') orderId: string
@@ -1695,11 +1695,7 @@ export class VendorAdminResolver {
         @Args('variantsMatrix') variantsMatrix?: Array<{ name: string; optionValues?: string[]; isCurrentSellerVariant?: boolean; suggestedSku?: string; suggestedPriceFcfa?: number; stockOnHand?: number; colorHex?: string }>,
         @Args('selectedImages') selectedImages?: Array<{ url: string; isPrimary?: boolean; label?: string }>,
     ): Promise<Product> {
-        // Ensure any active variants attached to this product are restored (un-deleted)
-        await this.connection.rawConnection.query(
-            `UPDATE product_variant SET "deletedAt" = NULL WHERE "productId" = $1 AND "deletedAt" IS NOT NULL`,
-            [id]
-        );
+        // Note: previously soft-deleted variants must NOT be resurrected during review.
 
         const product = await this.productService.findOne(ctx, id, ['variants', 'customFields.vendor', 'translations']);
         if (!product) {
@@ -1742,6 +1738,19 @@ export class VendorAdminResolver {
             );
         }
 
+        if (status === 'rejected') {
+            await this.connection.rawConnection.query(
+                `UPDATE seller_offer SET status = 'rejected', "rejectionReason" = COALESCE($1, "rejectionReason"), "updatedAt" = NOW()
+                 WHERE "productVariantId" IN (SELECT id FROM product_variant WHERE "productId" = $2)`,
+                [rejectionReason || null, id]
+            ).catch(() => null);
+            await this.connection.rawConnection.query(
+                `UPDATE search_index_item SET enabled = false, "inStock" = false, "productInStock" = false WHERE "productId" = $1`,
+                [id]
+            ).catch(() => null);
+            await this.optionGroupGovernanceService.rejectProposedOptionsForProduct(ctx, id).catch(() => null);
+        }
+
         // Ensure SellerOffer records exist for creatorVendor
         if (creatorVendor && (status === 'approved' || status === 'published' || convertToOfficialCatalog)) {
             const sellerOfferRepo = this.connection.getRepository(ctx, SellerOffer);
@@ -1756,7 +1765,7 @@ export class VendorAdminResolver {
                     [v.id]
                 );
                 const realPrice = priceRow[0]?.price || 0;
-                const realStock = stockRow[0]?.stockOnHand || 5;
+                const realStock = stockRow[0]?.stockOnHand ?? 0;
 
                 let existingOffer = await sellerOfferRepo.findOne({
                     where: {
@@ -1986,7 +1995,7 @@ export class VendorAdminResolver {
             try {
                 const prodGov = await this.optionGroupGovernanceService.getProductOptionGovernance(ctx, id);
                 for (const g of prodGov) {
-                    if (g.moderationStatus !== 'APPROVED' && g.moderationStatus !== 'REJECTED') {
+                    if (g.scope !== 'GLOBAL' && g.moderationStatus !== 'APPROVED') {
                         await this.optionGroupGovernanceService.approveLocal(ctx, {
                             entityType: 'GROUP',
                             id: g.id,
@@ -1994,7 +2003,7 @@ export class VendorAdminResolver {
                         });
                     }
                     for (const o of g.options || []) {
-                        if (o.moderationStatus !== 'APPROVED' && o.moderationStatus !== 'REJECTED') {
+                        if (o.scope !== 'GLOBAL' && o.moderationStatus !== 'APPROVED') {
                             await this.optionGroupGovernanceService.approveLocal(ctx, {
                                 entityType: 'OPTION',
                                 id: o.id,
@@ -2008,8 +2017,8 @@ export class VendorAdminResolver {
             }
         }
 
-        if (officialSku) {
-            await this.connection.rawConnection.query('UPDATE product_variant SET sku = $1 WHERE "productId" = $2', [officialSku.slice(0, 250), id]);
+        if (officialSku && (allCurrentVars?.length || 0) <= 1) {
+            await this.connection.rawConnection.query('UPDATE product_variant SET sku = $1 WHERE "productId" = $2 AND "deletedAt" IS NULL', [officialSku.slice(0, 250), id]);
         }
         if (ean) {
             await this.connection.rawConnection.query('UPDATE product_variant SET "customFieldsEan" = $1 WHERE "productId" = $2', [ean.slice(0, 250), id]);
@@ -2388,6 +2397,29 @@ export class VendorAdminResolver {
                 console.error('[adminReviewProduct] Error persisting option groups and variants matrix:', varMatrixErr);
             }
         }
+        if (status === 'approved' || status === 'published' || convertToOfficialCatalog) {
+            try {
+                const postGov = await this.optionGroupGovernanceService.getProductOptionGovernance(ctx, id);
+                for (const g of postGov) {
+                    if (g.scope !== 'GLOBAL' && g.moderationStatus !== 'APPROVED') {
+                        await this.optionGroupGovernanceService.approveLocal(ctx, {
+                            entityType: 'GROUP',
+                            id: g.id,
+                            scope: g.scope === 'VENDOR' ? 'VENDOR' : 'PRODUCT',
+                        });
+                    }
+                    for (const o of g.options || []) {
+                        if (o.scope !== 'GLOBAL' && o.moderationStatus !== 'APPROVED') {
+                            await this.optionGroupGovernanceService.approveLocal(ctx, {
+                                entityType: 'OPTION',
+                                id: o.id,
+                                scope: o.scope === 'VENDOR' ? 'VENDOR' : 'PRODUCT',
+                            });
+                        }
+                    }
+                }
+            } catch (_) {}
+        }
 
         if (collectionIds && collectionIds.length > 0) {
             const allVariants = await this.connection.rawConnection.query(`SELECT id FROM product_variant WHERE "productId" = $1`, [id]);
@@ -2525,6 +2557,24 @@ export class VendorAdminResolver {
             console.error('[adminReviewProduct] Error synchronizing variant names:', syncNameErr?.message || syncNameErr);
         }
 
+        // Invalidate vendorProductsCache immediately so sellers see the new status right away
+        try {
+            const vendorIdsToInvalidate = new Set<string>();
+            if (creatorVendor?.id) vendorIdsToInvalidate.add(String(creatorVendor.id));
+            const offerVendors = await this.connection.rawConnection.query(
+                `SELECT DISTINCT so."vendorId" AS vid FROM seller_offer so
+                 INNER JOIN product_variant pv ON pv.id = so."productVariantId"
+                 WHERE pv."productId" = $1`,
+                [id]
+            );
+            for (const row of offerVendors || []) {
+                if (row.vid != null) vendorIdsToInvalidate.add(String(row.vid));
+            }
+            for (const vid of vendorIdsToInvalidate) {
+                this.vendorService.invalidateVendorProductsCache(vid);
+            }
+        } catch (_) {}
+
         const finalProduct = await this.productService.findOne(ctx, id) as Product;
         this.eventBus.publish(new ProductEvent(ctx, finalProduct, 'updated', { id }));
         return finalProduct;
@@ -2555,11 +2605,11 @@ export class VendorAdminResolver {
             // Fallback 2: Check if id is a ProductVariant directly
             const variant = await this.connection.getRepository(ctx, ProductVariant).findOne({
                 where: { id },
-                relations: ['product'],
+                relations: ['product', 'product.customFields.vendor'],
             });
 
             if (variant) {
-                const vendorId = (variant.product?.customFields as any)?.vendorId;
+                const vendorId = (variant.product?.customFields as any)?.vendor?.id || (variant.product?.customFields as any)?.vendorId;
                 let vendor: Vendor | null = null;
                 if (vendorId) {
                     vendor = await this.connection.getRepository(ctx, Vendor).findOne({ where: { id: vendorId } });
@@ -2572,8 +2622,11 @@ export class VendorAdminResolver {
                 const price = priceRecord[0]?.price || 0;
 
                 const repo = this.connection.getRepository(ctx, SellerOffer);
+                if (!vendor) {
+                    throw new Error('Impossible de créer une offre : aucun vendeur associé à ce produit.');
+                }
                 offer = repo.create({
-                    vendor: vendor || undefined,
+                    vendor,
                     productVariant: variant,
                     price: price,
                     stock: 1,
@@ -2595,6 +2648,9 @@ export class VendorAdminResolver {
         }
 
         const savedOffer = await this.connection.getRepository(ctx, SellerOffer).save(offer);
+        if (offer.vendor?.id) {
+            this.vendorService.invalidateVendorProductsCache(String(offer.vendor.id));
+        }
 
         // Synchronize underlying ProductVariant enabled state and offerStatus
         if (offer.productVariant?.id) {

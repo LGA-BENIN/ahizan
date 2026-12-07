@@ -1,5 +1,6 @@
 'use client';
 
+import { toOptionCode } from '@/lib/option-code';
 import React, { useState, useEffect, useMemo, useCallback, useRef, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { query, mutate } from '@/lib/vendure/api';
@@ -88,16 +89,12 @@ const SEARCH_OFFICIAL_PRODUCTS_QUERY = `
 // Get product details with option groups and variants
 const GET_PRODUCT_DETAIL_QUERY = `
   query GetProductDetail($id: ID!) {
-    product(id: $id) {
+    officialProductDetail(id: $id) {
       id
       name
       slug
       description
       featuredAsset {
-        id
-        preview
-      }
-      assets {
         id
         preview
       }
@@ -121,10 +118,6 @@ const GET_PRODUCT_DETAIL_QUERY = `
         sku
         price
         featuredAsset {
-          id
-          preview
-        }
-        assets {
           id
           preview
         }
@@ -251,7 +244,7 @@ export interface AffiliateProductPageProps {
 function AffiliateProductPageContent({ initialSelectedProduct, initialSearchTerm, initialSelectedVariantId, marketplaceSettings, onBack }: AffiliateProductPageProps = {}) {
     const router = useRouter();
     const searchParams = useSearchParams();
-    const productIdFromQuery = searchParams?.get('id') || searchParams?.get('productId') || searchParams?.get('term');
+    const productIdFromQuery = searchParams?.get('id') || searchParams?.get('productId');
 
     const minPrice = marketplaceSettings?.minimumMarketplacePrice ?? 300;
     const minStock = marketplaceSettings?.minimumMarketplaceStock ?? 1;
@@ -524,31 +517,70 @@ function AffiliateProductPageContent({ initialSelectedProduct, initialSearchTerm
         return () => clearTimeout(timer);
     }, [searchTerm, handleSearch]);
 
+    const isNoisyCompositeOption = useCallback((name: string): boolean => {
+        const trimmed = (name || '').trim();
+        if (!trimmed) return true;
+        if (/^(d[ée]clinaison\s+personnalis[ée]e|custom\s+variant|option)/i.test(trimmed)) return true;
+        const parts = trimmed.split(/[\s\-_/,+]+/).filter(Boolean);
+        if (parts.length >= 2) {
+            const hasSize = parts.some(p => /^(xs|s|m|l|xl|xxl|2xl|3xl|3[2-9]|4[0-9]|5[0-2])$/i.test(p));
+            const hasColor = parts.some(p => /^(noir|blanc|rouge|bleu|vert|jaune|rose|gris|marron|violet|orange|beige|dor[ée]|argent[ée]|gold|silver|black|white|red|blue|green|yellow|pink|grey|gray|brown|purple)$/i.test(p));
+            if (hasSize && hasColor) return true;
+            if (hasSize && parts.length > 1) return true;
+        }
+        return false;
+    }, []);
+
     // Step 1 -> Step 2/3: Select Product
     const handleSelectProduct = useCallback(async (productSummary: any, preselectedVariantId?: string | null) => {
         if (!productSummary || !productSummary.id) return;
         setSelectedProductSummary(productSummary);
         setIsLoadingDetails(true);
 
+        const buildPreselectedOptions = (prod: any) => {
+            if (!Array.isArray(prod?.optionGroups) || prod.optionGroups.length === 0) {
+                return { groupIds: [] as string[], valuesMap: {} as Record<string, string[]> };
+            }
+            const groupIds: string[] = [];
+            const valuesMap: Record<string, string[]> = {};
+            for (const og of prod.optionGroups) {
+                const gId = String(og.id || '');
+                if (!gId) continue;
+                groupIds.push(gId);
+                valuesMap[gId] = (og.options || [])
+                    .filter((o: any) => o && o.name && !isNoisyCompositeOption(o.name))
+                    .map((o: any) => o.name);
+            }
+            return { groupIds, valuesMap };
+        };
+
         try {
             const res = await query(GET_PRODUCT_DETAIL_QUERY, { id: productSummary.id });
-            const prod = res.data?.product || productSummary;
+            const prod = res.data?.officialProductDetail || res.data?.product || productSummary;
             setProductDetails(prod);
 
-            // 1. If seller explicitly clicked "Ajouter une autre option / déclinaison non listée" or has no target variant:
-            if (preselectedVariantId === '__NEW_OPTION__' || !preselectedVariantId) {
-                // Ensure ALL option groups start completely UNCHECKED as requested
-                setSelectedGroupIds([]);
-                setGroupValuesMap({});
+            // 1. Only open the option configurator (Step 2) when the seller explicitly asked for a new option/variant,
+            //    or when the product has multiple variants and none was selected yet.
+            const prodVariants = prod.variants || [];
+            if (preselectedVariantId === '__NEW_OPTION__' || (!preselectedVariantId && prodVariants.length > 1)) {
+                const { groupIds, valuesMap } = buildPreselectedOptions(prod);
+                setSelectedGroupIds(groupIds);
+                setGroupValuesMap(valuesMap);
                 setCustomGroups([]);
                 setGeneratedVariants([]);
                 setStep(2);
-                toast.info("Cochez les options que vous souhaitez proposer pour ce produit.");
+                toast.info(
+                    groupIds.length > 0
+                        ? "Les options existantes du produit sont pré-sélectionnées. Ajustez-les si besoin."
+                        : "Cochez les options que vous souhaitez proposer pour ce produit."
+                );
                 return;
             }
 
-            // 2. If a specific existing variant was clicked by the seller:
-            const targetVariant = (prod.variants || []).find((pv: any) => String(pv.id) === String(preselectedVariantId));
+            // 2. If a specific existing variant was clicked — OR it's a single-variant product — go straight to Step 3 (offer: price, stock, photo)!
+            const targetVariant = preselectedVariantId
+                ? prodVariants.find((pv: any) => String(pv.id) === String(preselectedVariantId))
+                : prodVariants[0];
             if (targetVariant) {
                 const optionPairs = (targetVariant.options || []).map((o: any) => ({
                     groupName: o.group?.name || 'Option',
@@ -563,7 +595,7 @@ function AffiliateProductPageContent({ initialSelectedProduct, initialSearchTerm
                     enabled: true,
                     name: itemDisplayName,
                     optionValues: optionPairs,
-                    price: targetVariant.price ? targetVariant.price / 100 : 0,
+                    price: targetVariant.price ? targetVariant.price : 0, // XOF: whole FCFA, no /100
                     stock: 0,
                     sku: `OFFER-${targetVariant.sku || targetVariant.id}`,
                     onPromotion: false,
@@ -586,8 +618,9 @@ function AffiliateProductPageContent({ initialSelectedProduct, initialSearchTerm
             }
 
             // Fallback for standard product with no variants
-            setSelectedGroupIds([]);
-            setGroupValuesMap({});
+            const { groupIds, valuesMap } = buildPreselectedOptions(prod);
+            setSelectedGroupIds(groupIds);
+            setGroupValuesMap(valuesMap);
             setCustomGroups([]);
             setGeneratedVariants([]);
             setStep(2);
@@ -601,7 +634,7 @@ function AffiliateProductPageContent({ initialSelectedProduct, initialSearchTerm
         } finally {
             setIsLoadingDetails(false);
         }
-    }, []);
+    }, [isNoisyCompositeOption]);
 
     // Auto-select initial product or auto-trigger search if provided via URL query or props
     useEffect(() => {
@@ -614,20 +647,6 @@ function AffiliateProductPageContent({ initialSelectedProduct, initialSearchTerm
         }
     }, [productIdFromQuery, initialSelectedProduct, initialSelectedVariantId, initialSearchTerm, handleSelectProduct, handleSearch]);
 
-    const isNoisyCompositeOption = (name: string): boolean => {
-        const trimmed = (name || '').trim();
-        if (!trimmed) return true;
-        if (/^(d[ée]clinaison\s+personnalis[ée]e|custom\s+variant|option)/i.test(trimmed)) return true;
-        const parts = trimmed.split(/[\s\-_/,+]+/).filter(Boolean);
-        if (parts.length >= 2) {
-            const hasSize = parts.some(p => /^(xs|s|m|l|xl|xxl|2xl|3xl|3[2-9]|4[0-9]|5[0-2])$/i.test(p));
-            const hasColor = parts.some(p => /^(noir|blanc|rouge|bleu|vert|jaune|rose|gris|marron|violet|orange|beige|dor[ée]|argent[ée]|gold|silver|black|white|red|blue|green|yellow|pink|grey|gray|brown|purple)$/i.test(p));
-            if (hasSize && hasColor) return true;
-            if (hasSize && parts.length > 1) return true;
-        }
-        return false;
-    };
-
     // Computed display option groups (combines product-specific groups and all global platform groups, deduplicated by code)
     const displayOptionGroups = useMemo(() => {
         const groupMap = new Map<string, OptionGroupDef>();
@@ -638,7 +657,7 @@ function AffiliateProductPageContent({ initialSelectedProduct, initialSearchTerm
 
         // 1. First populate with all global platform option groups (Couleur, Taille, Pointure, Capacité, etc.)
         for (const g of globalOptionGroups) {
-            const normCode = (g.code || g.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')).trim();
+            const normCode = (g.code || toOptionCode(g.name)).trim();
             groupMap.set(normCode, {
                 id: String(g.id || normCode),
                 code: normCode,
@@ -650,7 +669,7 @@ function AffiliateProductPageContent({ initialSelectedProduct, initialSearchTerm
         // 2. Overlay / merge product's specific option groups & options
         if (productDetails?.optionGroups && productDetails.optionGroups.length > 0) {
             for (const og of productDetails.optionGroups) {
-                const normCode = (og.code || og.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')).trim();
+                const normCode = (og.code || toOptionCode(og.name)).trim();
                 const existing = groupMap.get(normCode);
                 
                 const cleanProductOpts = filterCleanOptions(og.options || []);
@@ -673,7 +692,14 @@ function AffiliateProductPageContent({ initialSelectedProduct, initialSearchTerm
             }
         }
 
-        return sortOptionGroupsByCanonicalOrder(Array.from(groupMap.values()));
+        const productGroupCodes = new Set(
+            (productDetails?.optionGroups || []).map((og: any) => (og.code || toOptionCode(og.name)).trim())
+        );
+        const sortedAll = sortOptionGroupsByCanonicalOrder(Array.from(groupMap.values()));
+        return [
+            ...sortedAll.filter(g => productGroupCodes.has(g.code)),
+            ...sortedAll.filter(g => !productGroupCodes.has(g.code)),
+        ];
     }, [globalOptionGroups, productDetails]);
 
     // Step 2 Option Groups Selection & Value Handlers
@@ -738,7 +764,7 @@ function AffiliateProductPageContent({ initialSelectedProduct, initialSearchTerm
             if (vals.length > 0) {
                 const found = displayOptionGroups.find(g => String(g.id) === String(gId) || g.code === gId);
                 const groupName = found?.name || gId;
-                const groupCode = found?.code || gId.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+                const groupCode = found?.code || toOptionCode(gId);
                 // Deduplicate values within the group
                 const cleanVals: string[] = Array.from(new Set(vals.map((v: string) => v.trim()).filter(Boolean)));
                 if (cleanVals.length > 0) {
@@ -755,7 +781,7 @@ function AffiliateProductPageContent({ initialSelectedProduct, initialSearchTerm
                 activeGroups.push({
                     id: cg.id,
                     name: cg.name.trim(),
-                    code: cg.name.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+                    code: toOptionCode(cg.name),
                     values: cleanVals
                 });
             }
@@ -1077,8 +1103,8 @@ function AffiliateProductPageContent({ initialSelectedProduct, initialSearchTerm
                 const vals = groupValuesMap[gId] || [];
                 return {
                     name: gName,
-                    code: globalGroup?.code || prodGroup?.code || gName.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
-                    options: vals.map(v => ({ name: v, code: v.toLowerCase().replace(/[^a-z0-9]+/g, '-') })),
+                    code: globalGroup?.code || prodGroup?.code || toOptionCode(gName),
+                    options: vals.map(v => ({ name: v, code: toOptionCode(v) })),
                 };
             }).filter(g => g.options.length > 0);
 
@@ -1087,9 +1113,9 @@ function AffiliateProductPageContent({ initialSelectedProduct, initialSearchTerm
                 if (cg.name.trim() && (groupValuesMap[cg.id] || []).length > 0) {
                     groupsToCreate.push({
                         name: cg.name.trim(),
-                        code: cg.name.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
-                        scope: 'PRODUCT',
-                        options: (groupValuesMap[cg.id] || []).map(v => ({ name: v, code: v.toLowerCase().replace(/[^a-z0-9]+/g, '-'), scope: 'PRODUCT' })),
+                        code: toOptionCode(cg.name),
+                        scope: 'VENDOR',
+                        options: (groupValuesMap[cg.id] || []).map(v => ({ name: v, code: toOptionCode(v), scope: 'VENDOR' })),
                     } as any);
                 }
             }
@@ -1099,7 +1125,7 @@ function AffiliateProductPageContent({ initialSelectedProduct, initialSearchTerm
                 variantId: (row.id && /^\d+$/.test(String(row.id))) ? row.id : undefined,
                 name: row.name,
                 optionNames: row.optionValues.map(o => o.optName),
-                optionCodes: row.optionValues.map(o => o.optName.toLowerCase().replace(/[^a-z0-9]+/g, '-')),
+                optionCodes: row.optionValues.map(o => toOptionCode(o.optName)),
                 sku: row.sku || undefined,
                 price: Math.round(Number(priceToSubunit(row.price)) || 0),
                 stock: Math.round(Number(row.stock) || 0),

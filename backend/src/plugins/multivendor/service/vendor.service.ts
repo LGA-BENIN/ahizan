@@ -2062,7 +2062,7 @@ export class VendorService implements OnApplicationBootstrap {
         try {
             // 0. Safeguard: Block deletion if active seller offers exist on this variant!
             const activeOffers = await this.connection.rawConnection.query(
-                `SELECT id FROM seller_offer WHERE "productVariantId" = $1 AND "deletedAt" IS NULL`,
+                `SELECT id FROM seller_offer WHERE "productVariantId" = $1`,
                 [variantId]
             );
             if (activeOffers && activeOffers.length > 0) {
@@ -2736,7 +2736,8 @@ export class VendorService implements OnApplicationBootstrap {
         const createdVariants = await this.productVariantService.create(ctx, [{
             productId: input.productId,
             sku,
-            price: input.price ? Math.round(input.price * 100) : 0,
+            // XOF is a zero-decimal currency: prices are stored in whole FCFA (no x100).
+            price: input.price ? Math.round(input.price) : 0,
             stockOnHand: 0,
             featuredAssetId: input.featuredAssetId,
             translations: [{

@@ -202,7 +202,7 @@ export class ModelGateway {
     this.refreshClientsIfChanged();
     const settings = configStore.getRawSettings();
 
-    const targetId = (modelId || settings.activeModel || process.env.AHIZAN_AI_MODEL || 'gemini-3.8-flash').trim();
+    const targetId = (modelId || settings.activeModel || process.env.AHIZAN_AI_MODEL || 'gemini-3.5-flash-lite').trim();
     const modelDef = settings.models.find(m => m.id.toLowerCase() === targetId.toLowerCase());
 
     const provider = modelDef?.provider || (
@@ -214,8 +214,8 @@ export class ModelGateway {
     // 1. Google Gemini & Google Gemma Native (via Google AI Studio API)
     if (provider === 'google' && this.googleClient) {
       let cleanId = targetId;
-      if (cleanId === 'gemini' || cleanId === 'gemini-flash' || cleanId.includes('gemini-2.0') || cleanId.includes('gemini-1.5')) {
-        cleanId = 'gemini-2.5-flash';
+      if (cleanId === 'gemini' || cleanId === 'gemini-flash' || cleanId.includes('gemini-2.5-flash') || cleanId.includes('gemini-2.0') || cleanId.includes('gemini-1.5')) {
+        cleanId = 'gemini-3.5-flash-lite';
       }
       if (cleanId.startsWith('google/')) {
         cleanId = cleanId.substring(7);
@@ -261,7 +261,7 @@ export class ModelGateway {
       return this.openRouterClient(cleanOpenRouterId);
     }
     if (this.googleClient) {
-      return this.googleClient('gemini-2.5-flash');
+      return this.googleClient('gemini-3.5-flash-lite');
     }
     if (this.openaiClient) {
       return this.openaiClient('gpt-4o-mini');

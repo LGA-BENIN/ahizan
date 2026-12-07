@@ -149,6 +149,7 @@ export const commonApiExtensions = `
         name: String!
         scope: String
         moderationStatus: String
+        aliases: [String!]
     }
 
     type GlobalOptionGroup {
@@ -157,6 +158,7 @@ export const commonApiExtensions = `
         name: String!
         scope: String
         moderationStatus: String
+        aliases: [String!]
         options: [GlobalOptionValue!]!
     }
 

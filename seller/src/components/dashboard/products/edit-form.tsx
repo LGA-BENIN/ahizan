@@ -1,5 +1,6 @@
 'use client';
 
+import { toOptionCode } from '@/lib/option-code';
 import React, { useState, useEffect, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import { query } from '@/lib/vendure/api';
@@ -463,7 +464,7 @@ export default function EditProductForm({ product, collectionTree, marketplaceSe
                 scope: (g as any).scope === 'VENDOR' ? 'VENDOR' : 'PRODUCT',
                 options: [
                     ...g.selectedOptions.map(o => ({ name: o.name, code: o.code })),
-                    ...g.customValues.map(v => ({ name: v, code: v.toLowerCase().replace(/[^a-z0-9]+/g, '-'), scope: 'PRODUCT' }))
+                    ...g.customValues.map(v => ({ name: v, code: toOptionCode(v), scope: 'PRODUCT' }))
                 ]
             })) : undefined;
 

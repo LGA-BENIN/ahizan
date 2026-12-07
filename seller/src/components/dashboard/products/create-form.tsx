@@ -1,5 +1,6 @@
 'use client';
 
+import { toOptionCode } from '@/lib/option-code';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import ImageUploader, { type UploadedAsset } from '@/components/ImageUploader';
@@ -1141,7 +1142,7 @@ export default function CreateProductForm({
                             return {
                                 id: group?.id || groupId,
                                 name: group?.name || 'Option',
-                                code: group?.code || group?.name?.toLowerCase()?.replace(/[^a-z0-9]+/g, '-') || 'option',
+                                code: group?.code || toOptionCode(group?.name) || 'option',
                                 scope: group?.scope || 'GLOBAL',
                                 values: groupValuesMap[groupId] || []
                             };
@@ -1156,7 +1157,7 @@ export default function CreateProductForm({
                 scope: g.scope === 'GLOBAL' ? 'PRODUCT' : g.scope,
                 options: g.values.map(v => ({
                     name: v,
-                    code: v.toLowerCase().replace(/[^a-z0-9]+/g, '-')
+                    code: toOptionCode(v)
                 }))
             }));
 
@@ -1173,7 +1174,7 @@ export default function CreateProductForm({
                 const parts = partsWithColons.length > 0
                     ? partsWithColons.map(p => p.substring(p.indexOf(':') + 1).trim())
                     : v.name.split(' - ').map(p => p.trim());
-                const optionCodes = parts.map(p => p.toLowerCase().replace(/[^a-z0-9]+/g, '-'));
+                const optionCodes = parts.map(p => toOptionCode(p));
                 return {
                     ...v,
                     optionCodes,
@@ -1439,7 +1440,7 @@ export default function CreateProductForm({
                             return {
                                 id: group?.id || groupId,
                                 name: group?.name || 'Option',
-                                code: group?.code || group?.name?.toLowerCase()?.replace(/[^a-z0-9]+/g, '-') || 'option',
+                                code: group?.code || toOptionCode(group?.name) || 'option',
                                 scope: group?.scope || 'GLOBAL',
                                 values: groupValuesMap[groupId] || []
                             };
@@ -1454,7 +1455,7 @@ export default function CreateProductForm({
                 scope: g.scope === 'GLOBAL' ? 'PRODUCT' : g.scope,
                 options: g.values.map(v => ({
                     name: v,
-                    code: v.toLowerCase().replace(/[^a-z0-9]+/g, '-')
+                    code: toOptionCode(v)
                 }))
             }));
 
@@ -1473,7 +1474,7 @@ export default function CreateProductForm({
                 const parts = partsWithColons.length > 0
                     ? partsWithColons.map(p => p.substring(p.indexOf(':') + 1).trim())
                     : v.name.split(' - ').map(p => p.trim());
-                const optionCodes = parts.map(p => p.toLowerCase().replace(/[^a-z0-9]+/g, '-'));
+                const optionCodes = parts.map(p => toOptionCode(p));
                 return {
                     ...v,
                     optionCodes,

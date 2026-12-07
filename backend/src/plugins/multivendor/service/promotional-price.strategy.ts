@@ -74,7 +74,8 @@ export class PromotionalOrderItemPriceCalculationStrategy implements OrderItemPr
         // 3. Fallback: Find lowest seller offer for this variant if no seller was explicitly chosen
         const offer = await this.connection.getRepository(ctx, SellerOffer).findOne({
             where: {
-                productVariant: { id: productVariant.id }
+                productVariant: { id: productVariant.id },
+                status: 'approved' as any,
             },
             order: { price: 'ASC' }
         });
@@ -104,7 +105,8 @@ export class AhizanProductVariantPriceCalculationStrategy implements ProductVari
         // Display the lowest seller offer price on the product catalog listing
         try {
             const offers = await this.connection.getRepository(ctx, SellerOffer).find({
-                where: { productVariant: { id: variantId } }
+                // Only APPROVED offers may influence the public/catalog price.
+                where: { productVariant: { id: variantId }, status: 'approved' as any }
             });
 
             if (offers.length > 0) {

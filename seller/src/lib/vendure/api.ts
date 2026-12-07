@@ -177,7 +177,7 @@ export async function query<TResult = any, TVariables = any>(
 
     const controller = new AbortController();
     // 60s timeout for file uploads, 15s for normal API calls
-    const timeoutMs = files.length > 0 ? 60000 : 15000;
+    const timeoutMs = files.length > 0 ? 60000 : 45000;
     const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
     try {

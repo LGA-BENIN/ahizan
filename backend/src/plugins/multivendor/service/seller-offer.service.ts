@@ -292,19 +292,27 @@ export class SellerOfferService {
             throw new Error(`ProductVariant with ID ${variantId} not found`);
         }
 
+        // IMPORTANT: read the parent product through the SAME (transactional) context.
+        // Using rawConnection hid products created in the current uncommitted transaction,
+        // which made drafts/pending products look "official" and get auto-approved + published.
+        // Fail-safe: if the product state cannot be read, the offer is NOT approved.
+        let parentIsOfficialOrApproved = false;
+        try {
+            const parentRes = await this.connection.getRepository(ctx, ProductVariant).query(
+                `SELECT p.id, p."customFieldsVendorid", p."customFieldsApprovalstatus"
+                 FROM product p
+                 INNER JOIN product_variant pv ON pv."productId" = p.id
+                 WHERE pv.id = $1`,
+                [Number(variantId)]
+            );
+            if (parentRes.length > 0) {
+                const st = parentRes[0].customFieldsApprovalstatus;
+                parentIsOfficialOrApproved = st === 'approved' || (parentRes[0].customFieldsVendorid == null && !['draft', 'pending', 'rejected', 'suspended'].includes(st));
+            }
+        } catch (_) {}
+
         if (!offer) {
-            let defaultStatus = 'approved';
-            try {
-                const prodRes = await this.connection.rawConnection.query(
-                    `SELECT p.id, p."customFieldsVendorid", p."customFieldsApprovalstatus" 
-                     FROM product p 
-                     INNER JOIN product_variant pv ON pv."productId" = p.id 
-                     WHERE pv.id = $1`,
-                    [Number(variantId)]
-                );
-                const isOfficialOrApproved = prodRes[0]?.customFieldsVendorid == null || prodRes[0]?.customFieldsApprovalstatus === 'approved';
-                defaultStatus = isOfficialOrApproved ? 'approved' : 'pending';
-            } catch (_) {}
+            const defaultStatus = parentIsOfficialOrApproved ? 'approved' : 'pending';
 
             offer = repo.create({
                 vendor,
@@ -354,7 +362,8 @@ export class SellerOfferService {
             // Otherwise, normal modifications of price, stock, or conditions are auto-approved immediately without requiring superadmin validation.
             if (input.status) {
                 offer.status = input.status;
-            } else if (wasCorrectionRequested) {
+            } else if (wasCorrectionRequested || !parentIsOfficialOrApproved) {
+                // Offers on a not-yet-validated product are never auto-approved.
                 offer.status = 'pending';
             } else {
                 offer.status = 'approved';
@@ -385,7 +394,7 @@ export class SellerOfferService {
                  WHERE pv.id = $1`,
                 [numVariantId]
             );
-            const isOfficialOrApproved = prodRes[0]?.customFieldsVendorid == null || prodRes[0]?.customFieldsApprovalstatus === 'approved';
+            const isOfficialOrApproved = parentIsOfficialOrApproved;
             const shouldBeEnabled = hasApprovedOffers || isOfficialOrApproved;
             const offerStatus = (hasApprovedOffers || isOfficialOrApproved) ? 'APPROVED' : (savedOffer.status === 'rejected' ? 'REJECTED' : 'PENDING');
 
@@ -569,6 +578,35 @@ export class SellerOfferService {
         return savedOffer;
     }
 
+    /**
+     * Disables (and removes from the storefront index) every given variant that has NO seller offer left.
+     * Only call it with variants whose offer has just been removed.
+     */
+    async disableVariantsWithoutOffers(variantIds: number[]): Promise<void> {
+        const ids = (variantIds || []).filter(n => Number.isFinite(n) && n > 0);
+        if (ids.length === 0) return;
+        try {
+            const rows = await this.connection.rawConnection.query(
+                `UPDATE product_variant SET enabled = false, "updatedAt" = NOW()
+                 WHERE id = ANY($1::int[])
+                   AND NOT EXISTS (SELECT 1 FROM seller_offer so WHERE so."productVariantId" = product_variant.id)
+                 RETURNING id`,
+                [ids]
+            );
+            const disabledRows = Array.isArray(rows?.[0]) ? rows[0] : (rows || []);
+            const disabledIds: number[] = disabledRows.map((r: any) => Number(r.id)).filter(Boolean);
+            if (disabledIds.length > 0) {
+                await this.connection.rawConnection.query(
+                    `UPDATE search_index_item SET "enabled" = false, "inStock" = false WHERE "productVariantId" = ANY($1::int[])`,
+                    [disabledIds]
+                ).catch(() => null);
+            }
+        } catch (err: any) {
+            console.error('[SellerOfferService] disableVariantsWithoutOffers failed:', err?.message || err);
+        }
+        this.offersCache.clear();
+    }
+
     async deleteOffer(ctx: RequestContext, vendor: Vendor, variantId: string): Promise<boolean> {
         const repo = this.connection.getRepository(ctx, SellerOffer);
         const offer = await repo.findOne({
@@ -581,6 +619,10 @@ export class SellerOfferService {
         if (!offer) return false;
 
         await repo.remove(offer);
+
+        // The vendor's last offer is gone: the variant must not stay buyable (nor be re-enabled
+        // as a "native" variant by the next search sync).
+        await this.disableVariantsWithoutOffers([Number(variantId)]);
 
         // Reset stock level to 0 in vendor's stock location
         try {

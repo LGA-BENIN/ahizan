@@ -16,6 +16,7 @@ import { modelGateway } from '../../gateway/model-provider';
 import { fetchRealProductImages } from '../../tools/products/image-sourcing';
 
 export class ProductApprovalWorkflow {
+  private analysisCache = new Map<string, { expiresAt: number; data: ProductApprovalAnalysis }>();
   constructor(private toolRegistry: ToolRegistry) {}
 
   private resolveAssetUrl(rawUrl: string): string {
@@ -54,6 +55,15 @@ export class ProductApprovalWorkflow {
     const product = await this.toolRegistry.execute('getProductDetails', { productId }, context);
     if (!product || product.error) {
       throw new Error(product?.error || `Impossible de charger le produit #${productId}`);
+    }
+
+    const useCache = !options?.customQuery && (!options?.forcedMode || options.forcedMode === 'AUTO');
+    const cacheKey = `${productId}:${product.updatedAt || product.name || ''}`;
+    if (useCache) {
+      const cached = this.analysisCache.get(cacheKey);
+      if (cached && cached.expiresAt > Date.now()) {
+        return cached.data;
+      }
     }
 
     const rawName = (options?.customQuery && options.customQuery.trim().length > 2) ? options.customQuery.trim() : (product.name || '').trim();
@@ -227,23 +237,22 @@ export class ProductApprovalWorkflow {
       const model = modelGateway.getModel();
 
       // Préparation des visuels pour le LLM (téléchargement buffer local sécurisé pour OCR & vision)
-      const imageParts: Array<{ type: 'image'; image: Buffer }> = [];
-      for (const asset of assets.slice(0, 3)) {
-        if (asset.preview) {
+      const imageParts = (await Promise.all(
+        assets.slice(0, 1).map(async (asset) => {
+          if (!asset.preview) return null;
           const fullUrl = this.resolveInternalAssetUrl(asset.preview);
-          if (fullUrl.startsWith('http://') || fullUrl.startsWith('https://')) {
-            try {
-              const imgRes = await fetch(fullUrl, { signal: AbortSignal.timeout(3500) });
-              if (imgRes.ok) {
-                const arrayBuf = await imgRes.arrayBuffer();
-                imageParts.push({ type: 'image', image: Buffer.from(arrayBuf) });
-              }
-            } catch (imgErr: any) {
-              console.warn('[ProductApprovalWorkflow] Failed to fetch image asset for OCR:', fullUrl, imgErr.message);
+          if (!fullUrl.startsWith('http://') && !fullUrl.startsWith('https://')) return null;
+          try {
+            const imgRes = await fetch(fullUrl, { signal: AbortSignal.timeout(3500) });
+            if (imgRes.ok) {
+              return { type: 'image' as const, image: Buffer.from(await imgRes.arrayBuffer()) };
             }
+          } catch (imgErr: any) {
+            console.warn('[ProductApprovalWorkflow] Failed to fetch image asset for OCR:', fullUrl, imgErr.message);
           }
-        }
-      }
+          return null;
+        })
+      )).filter((x): x is { type: 'image'; image: Buffer } => x !== null);
 
       // Récupération des collections existantes, des Option Groups globaux et des candidats officiels proches
       let availableCollections: Array<{ id: string; name: string; parent?: { id: string; name: string } }> = [];
@@ -260,22 +269,27 @@ export class ProductApprovalWorkflow {
       } catch {}
 
       const labeledCandidateImageParts: Array<{ type: 'text'; text: string } | { type: 'image'; image: Buffer }> = [];
-      for (const cand of preCandidates.slice(0, 3)) {
-        if (cand.featuredAssetPreview) {
+      const fetchedCand = await Promise.all(
+        preCandidates.slice(0, 2).map(async (cand) => {
+          if (!cand.featuredAssetPreview) return null;
           const candUrl = this.resolveInternalAssetUrl(cand.featuredAssetPreview);
-          if (candUrl.startsWith('http://') || candUrl.startsWith('https://')) {
-            try {
-              const r = await fetch(candUrl, { signal: AbortSignal.timeout(2500) });
-              if (r.ok) {
-                labeledCandidateImageParts.push({
-                  type: 'text',
-                  text: `PHOTO DU CANDIDAT EXISTANT [ProdID: "${cand.id}"] ("${cand.name}") :`,
-                });
-                labeledCandidateImageParts.push({ type: 'image', image: Buffer.from(await r.arrayBuffer()) });
-              }
-            } catch {}
-          }
-        }
+          if (!candUrl.startsWith('http://') && !candUrl.startsWith('https://')) return null;
+          try {
+            const r = await fetch(candUrl, { signal: AbortSignal.timeout(2500) });
+            if (r.ok) {
+              return { cand, buf: Buffer.from(await r.arrayBuffer()) };
+            }
+          } catch {}
+          return null;
+        })
+      );
+      for (const item of fetchedCand) {
+        if (!item) continue;
+        labeledCandidateImageParts.push({
+          type: 'text',
+          text: `PHOTO DU CANDIDAT EXISTANT [ProdID: "${item.cand.id}"] ("${item.cand.name}") :`,
+        });
+        labeledCandidateImageParts.push({ type: 'image', image: item.buf });
       }
 
       const candidatesSummary = preCandidates.length > 0
@@ -287,7 +301,35 @@ export class ProductApprovalWorkflow {
           }).join('\n')
         : 'Aucun candidat proche trouvé par mots-clés';
 
-      const collectionsSummary = availableCollections
+      const titleTokens = `${rawName} ${rawDesc} ${collectionName}`
+        .toLowerCase()
+        .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+        .split(/[^a-z0-9]+/)
+        .filter(t => t.length >= 3);
+      const selectedCols: typeof availableCollections = [];
+      const seenColIds = new Set<string>();
+      const pushCol = (c: any) => {
+        if (!c || seenColIds.has(String(c.id)) || c.name === '__root_collection__') return;
+        seenColIds.add(String(c.id));
+        selectedCols.push(c);
+      };
+      for (const c of availableCollections) {
+        if (String(c.id) === String(collectionId)) {
+          pushCol(c);
+          if (c.parent?.id) pushCol(availableCollections.find(p => String(p.id) === String(c.parent?.id)));
+        }
+      }
+      for (const c of availableCollections) {
+        if (selectedCols.length >= 25) break;
+        const normName = `${c.name} ${c.parent?.name || ''}`.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+        if (titleTokens.some(tok => normName.includes(tok))) pushCol(c);
+      }
+      for (const c of availableCollections) {
+        if (selectedCols.length >= 35) break;
+        if (!c.parent || c.parent.name === '__root_collection__') pushCol(c);
+      }
+
+      const collectionsSummary = (selectedCols.length > 0 ? selectedCols : availableCollections.slice(0, 35))
         .map(c => {
           const parentLabel = c.parent?.name && c.parent.name !== '__root_collection__' ? `${c.parent.name} > ` : '';
           return `[ID: "${c.id}"] "${parentLabel}${c.name}"`;
@@ -356,18 +398,33 @@ ${sellerVariantsSummary}`;
         ...labeledCandidateImageParts,
       ];
 
-      const llmResult = await generateObject({
-        model,
-        schema: proposedOfficialProductSchema,
-        temperature: 0,
-        abortSignal: AbortSignal.timeout(45000),
-        messages: [
-          {
-            role: 'user',
-            content,
+      const tryGenerate = async (targetModel: any, timeoutMs: number) =>
+        generateObject({
+          model: targetModel,
+          schema: proposedOfficialProductSchema,
+          temperature: 0,
+          abortSignal: AbortSignal.timeout(timeoutMs),
+          messages: [{ role: 'user', content }],
+        });
+
+      let llmResult: any;
+      try {
+        llmResult = await tryGenerate(model, 70000);
+      } catch (primaryErr: any) {
+        console.warn('[ProductApprovalWorkflow] Primary model failed, trying fast fallback:', primaryErr?.message || primaryErr);
+        const fallbackIds = ['gemini-3.5-flash-lite', 'gemma-4-26b-a4b-it'];
+        let lastErr = primaryErr;
+        for (const fbId of fallbackIds) {
+          try {
+            llmResult = await tryGenerate(modelGateway.getModel(fbId), 45000);
+            lastErr = null;
+            break;
+          } catch (fbErr: any) {
+            lastErr = fbErr;
           }
-        ]
-      });
+        }
+        if (lastErr) throw lastErr;
+      }
 
       if (llmResult.object) {
         const enriched = llmResult.object;
@@ -594,7 +651,7 @@ ${sellerVariantsSummary}`;
       decisionRationale = `Données incomplètes à vérifier avant publication.`;
     }
 
-    return {
+    const resultPayload: ProductApprovalAnalysis = {
       productId,
       aiStatus,
       aiErrorMessage,
@@ -612,6 +669,14 @@ ${sellerVariantsSummary}`;
         'Ahizan GlobalOptionGroups',
       ]
     };
+    if (useCache && aiStatus === 'OK') {
+      if (this.analysisCache.size >= 100) {
+        const firstKey = this.analysisCache.keys().next().value;
+        if (firstKey) this.analysisCache.delete(firstKey);
+      }
+      this.analysisCache.set(cacheKey, { expiresAt: Date.now() + 15 * 60 * 1000, data: resultPayload });
+    }
+    return resultPayload;
   }
 
   /**

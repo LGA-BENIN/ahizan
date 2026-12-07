@@ -271,7 +271,7 @@ export class ConfigStore {
         },
       },
       models: Array.from(modelMap.values()),
-      activeModel: saved.activeModel || process.env.AHIZAN_AI_MODEL || 'gemini-2.5-flash',
+      activeModel: saved.activeModel || process.env.AHIZAN_AI_MODEL || 'gemini-3.5-flash-lite',
       defaultTemperature: saved.defaultTemperature ?? 0.2,
     };
   }

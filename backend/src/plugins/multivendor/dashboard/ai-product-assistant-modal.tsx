@@ -958,7 +958,7 @@ export function AIProductAssistantModal({
                                 )}
                                 <span style={{ flex: 1, fontWeight: 600, color: '#0f172a' }}>{tv.name}</span>
                                 <span style={{ fontSize: '11px', color: '#475569' }}>
-                                  {Math.round((tv.price || 0) / 100).toLocaleString('fr-FR')} FCFA
+                                  {Math.round(tv.price || 0).toLocaleString('fr-FR')} FCFA
                                 </span>
                               </label>
                             );
@@ -1251,7 +1251,7 @@ export function AIProductAssistantModal({
                               <div style={{ flex: 1, minWidth: '220px' }}>
                                 <div style={{ fontSize: '13px', fontWeight: 700, color: '#0f172a' }}>{v.name}</div>
                                 <div style={{ fontSize: '12px', color: '#475569', marginTop: '2px' }}>
-                                  Prix : <strong>{Math.round((v.price || 0) / 100).toLocaleString('fr-FR')} FCFA</strong> • Stock : <strong>{v.stockOnHand}</strong>
+                                  Prix : <strong>{Math.round(v.price || 0).toLocaleString('fr-FR')} FCFA</strong> • Stock : <strong>{v.stockOnHand}</strong>
                                   {v.sku ? ` • SKU : ${v.sku}` : ''}
                                 </div>
                                 {v.options && v.options.length > 0 && (

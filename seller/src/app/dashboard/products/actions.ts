@@ -114,16 +114,9 @@ export async function createProductAction(prevState: any, formData: FormData) {
         const createdProduct = (data as any)?.createMyProduct;
         console.log(`[ACTION] Product created successfully: ${createdProduct?.id}`);
 
-        // ONLY delete the previous draft AFTER the new product has been successfully created in DB!
-        // This prevents deleting the vendor's draft when validation or server errors occur.
-        if (draftId && draftId.trim() !== '' && draftId !== 'undefined' && draftId !== 'null' && createdProduct?.id && createdProduct.id !== draftId) {
-            try {
-                console.log(`[ACTION] Cleaning up replaced draft ${draftId}...`);
-                await mutate(DeleteMyProductMutation, { id: draftId }, { useAuthToken: true });
-            } catch (delErr) {
-                console.warn(`[ACTION] Could not delete previous draft ${draftId}:`, delErr);
-            }
-        }
+        // NOTE: the previous draft (draftId) is now replaced SERVER-SIDE by createMyProduct
+        // (ownership checked, no duplicate if a delete fails). Nothing to clean up here.
+        revalidateTag('vendor-products', 'max');
 
         return { success: true, product: createdProduct };
     } catch (e: any) {

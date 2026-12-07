@@ -13,6 +13,8 @@ interface EditProductPageProps {
     params: Promise<{ id: string }>;
 }
 
+export const dynamic = 'force-dynamic';
+
 export default async function EditProductPage({ params }: EditProductPageProps) {
     const { id } = await params;
     const token = await getAuthToken();
@@ -50,6 +52,8 @@ export default async function EditProductPage({ params }: EditProductPageProps) 
         approvalStatus === 'draft' ||
         approvalStatus === 'pending' ||
         approvalStatus === 'rejected' ||
+        approvalStatus === 'correction_requested' ||
+        approvalStatus === 'needs_information' ||
         approvalStatus === 'suspended';
 
     if (isEditableFullProduct) {
@@ -71,6 +75,18 @@ export default async function EditProductPage({ params }: EditProductPageProps) 
                 badgeClass: 'bg-red-100 dark:bg-red-900/30 text-red-800 dark:text-red-300 border-red-300 dark:border-red-700',
                 title: 'Corriger et soumettre à nouveau',
                 subtitle: 'Modifiez les éléments demandés ci-dessous puis soumettez votre fiche pour validation',
+            },
+            correction_requested: {
+                badge: 'Correction demandée',
+                badgeClass: 'bg-amber-100 dark:bg-amber-900/30 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-700',
+                title: 'Corriger ma fiche produit',
+                subtitle: 'Ahizan vous demande une correction : modifiez votre fiche puis soumettez-la à nouveau',
+            },
+            needs_information: {
+                badge: 'Informations demandées',
+                badgeClass: 'bg-amber-100 dark:bg-amber-900/30 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-700',
+                title: 'Compléter ma fiche produit',
+                subtitle: 'Ahizan a besoin d\'informations complémentaires avant de valider votre fiche',
             },
             suspended: {
                 badge: 'Suspendu — Action requise',
@@ -104,10 +120,10 @@ export default async function EditProductPage({ params }: EditProductPageProps) 
                     </div>
                 </div>
 
-                {(approvalStatus === 'rejected' || approvalStatus === 'suspended') && rejectionReason && (
+                {(approvalStatus === 'rejected' || approvalStatus === 'suspended' || approvalStatus === 'correction_requested' || approvalStatus === 'needs_information') && rejectionReason && (
                     <div className="rounded-2xl border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/30 p-4 text-sm text-red-900 dark:text-red-200">
                         <div className="font-bold mb-1">
-                            {approvalStatus === 'rejected' ? 'Motif du refus :' : 'Motif de la suspension :'}
+                            {approvalStatus === 'rejected' ? 'Motif du refus :' : approvalStatus === 'suspended' ? 'Motif de la suspension :' : 'Message d\'Ahizan :'}
                         </div>
                         <div>{rejectionReason}</div>
                     </div>

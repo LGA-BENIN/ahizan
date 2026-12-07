@@ -2,7 +2,7 @@ import { Allow, Ctx, RequestContext, ProductService, Product, PaginatedList, Ord
 import { In, Not, IsNull } from 'typeorm';
 import { Args, Mutation, Query, Resolver, ResolveField, Parent } from '@nestjs/graphql';
 import { VendorService } from '../service/vendor.service';
-import { Vendor } from '../entities/vendor.entity';
+import { Vendor, VendorStatus } from '../entities/vendor.entity';
 import { SellerOfferService } from '../service/seller-offer.service';
 import { SellerOffer, DeliveryTimeUnit } from '../entities/seller-offer.entity';
 import { AiNormalizerService } from '../service/ai-normalizer.service';
@@ -14,6 +14,15 @@ import { CategoryGovernanceService } from '../service/category-governance.servic
 /**
  * Vendor-specific resolver for authenticated vendors to manage their products and orders
  */
+/**
+ * Only APPROVED vendors may create/modify products & offers.
+ */
+function assertVendorApproved(vendor: { status?: any } | null | undefined): void {
+    if (!vendor || vendor.status !== VendorStatus.APPROVED) {
+        throw new Error("Votre compte vendeur n'est pas encore approuvé ou est suspendu. Action refusée.");
+    }
+}
+
 @Resolver()
 export class VendorShopResolver {
     constructor(
@@ -277,7 +286,7 @@ export class VendorShopResolver {
                 return status === 'APPROVED';
             }
             if (scope === 'VENDOR' && currentVendorId) {
-                const allowed: string[] = Array.isArray(cf.allowedVendorIds) ? cf.allowedVendorIds.map(String) : [];
+                const rawAllowed = cf.allowedVendorIds; const allowed: string[] = Array.isArray(rawAllowed) ? rawAllowed.map(String) : (typeof rawAllowed === 'string' ? rawAllowed.split(',').map((x: string) => x.trim()).filter(Boolean) : []);
                 if (Number(cf.createdByVendorId) === currentVendorId || allowed.includes(String(currentVendorId))) {
                     return status === 'APPROVED' || status === 'PENDING';
                 }
@@ -313,7 +322,7 @@ export class VendorShopResolver {
             'ecran': 'taille-d-cran',
         };
 
-        const groupedCanonicalMap = new Map<string, { id: string; code: string; name: string; scope: string; moderationStatus: string; options: Map<string, { id: string; code: string; name: string; scope: string; moderationStatus: string }> }>();
+        const groupedCanonicalMap = new Map<string, { id: string; code: string; name: string; scope: string; moderationStatus: string; aliases?: string[]; options: Map<string, { id: string; code: string; name: string; scope: string; moderationStatus: string; aliases?: string[] }> }>();
 
         for (const g of groups) {
             const rawCode = g.code.toLowerCase().trim();
@@ -329,7 +338,7 @@ export class VendorShopResolver {
                 const oStatus = oCf.moderationStatus || 'APPROVED';
                 if (oScope === 'GLOBAL') return oStatus === 'APPROVED';
                 if (oScope === 'VENDOR' && currentVendorId) {
-                    const allowed: string[] = Array.isArray(oCf.allowedVendorIds) ? oCf.allowedVendorIds.map(String) : [];
+                    const rawAllowed = oCf.allowedVendorIds; const allowed: string[] = Array.isArray(rawAllowed) ? rawAllowed.map(String) : (typeof rawAllowed === 'string' ? rawAllowed.split(',').map((x: string) => x.trim()).filter(Boolean) : []);
                     if (Number(oCf.createdByVendorId) === currentVendorId || allowed.includes(String(currentVendorId))) {
                         return oStatus !== 'REJECTED';
                     }
@@ -338,7 +347,7 @@ export class VendorShopResolver {
             });
 
             if (!groupedCanonicalMap.has(canonCode)) {
-                const optionsMap = new Map<string, { id: string; code: string; name: string; scope: string; moderationStatus: string }>();
+                const optionsMap = new Map<string, { id: string; code: string; name: string; scope: string; moderationStatus: string; aliases?: string[] }>();
 
                 // Add canonical defaults if available
                 if (canonicalDefaults[canonCode]) {
@@ -353,6 +362,7 @@ export class VendorShopResolver {
                             name: def.name,
                             scope: 'GLOBAL',
                             moderationStatus: 'APPROVED',
+                            aliases: matched ? (Array.isArray((matched as any).customFields?.aliases) ? (matched as any).customFields.aliases : []) : [],
                         });
                     }
                 }
@@ -363,6 +373,7 @@ export class VendorShopResolver {
                     name: groupName,
                     scope: groupScope,
                     moderationStatus: groupStatus,
+                    aliases: Array.isArray((g as any).customFields?.aliases) ? (g as any).customFields.aliases : [],
                     options: optionsMap,
                 });
             }
@@ -380,6 +391,7 @@ export class VendorShopResolver {
                         name: optName,
                         scope: (o as any).customFields?.scope || 'GLOBAL',
                         moderationStatus: (o as any).customFields?.moderationStatus || 'APPROVED',
+                        aliases: Array.isArray((o as any).customFields?.aliases) ? (o as any).customFields.aliases : [],
                     });
                 }
             }
@@ -391,6 +403,7 @@ export class VendorShopResolver {
             name: g.name,
             scope: g.scope,
             moderationStatus: g.moderationStatus,
+            aliases: g.aliases || [],
             options: Array.from(g.options.values()),
         }));
 
@@ -431,7 +444,10 @@ export class VendorShopResolver {
         if (!vendor) {
             throw new Error('No vendor profile found for this user');
         }
-        const savedOffer = await this.sellerOfferService.createOrUpdateOffer(ctx, vendor, input.productVariantId, input);
+        assertVendorApproved(vendor);
+        // Security: a vendor can never choose the moderation status of his own offer.
+        const { status: _ignoredStatus, rejectionReason: _ignoredReason, ...safeOfferInput } = input || {};
+        const savedOffer = await this.sellerOfferService.createOrUpdateOffer(ctx, vendor, input.productVariantId, safeOfferInput as any);
         try {
             const variantWithProduct = await this.connection.getRepository(ctx, ProductVariant).findOne({
                 where: { id: input.productVariantId },
@@ -528,6 +544,7 @@ export class VendorShopResolver {
         if (!vendor) {
             throw new Error('No vendor profile found for this user');
         }
+        assertVendorApproved(vendor);
 
         if (!vendor.channelId || !vendor.sellerId) {
             vendor = await this.vendorService.ensureNativeSellerAndChannel(ctx, vendor);
@@ -541,6 +558,27 @@ export class VendorShopResolver {
             const product = await this.productService.findOne(transactionalCtx, input.productId);
             if (!product) {
                 throw new Error(`Product not found: ${input.productId}`);
+            }
+
+            // Guard: a vendor may only attach offers to a product that is VALIDATED by the back-office,
+            // or to his own not-yet-validated product. Never to another vendor's draft/pending/rejected one.
+            const tagProdCf: any = (product as any).customFields || {};
+            const productIsValidated = tagProdCf.approvalStatus === 'approved' || tagProdCf.approvalStatus === 'published';
+            if (!productIsValidated) {
+                const ownerId = tagProdCf.vendor?.id ?? tagProdCf.vendorId ?? null;
+                let ownerMatches = false;
+                if (ownerId != null) {
+                    ownerMatches = String(ownerId) === String(vendor.id);
+                } else {
+                    const ownRows = await this.connection.rawConnection.query(
+                        `SELECT "customFieldsVendorid" AS vid FROM product WHERE id = $1`,
+                        [Number(product.id)]
+                    );
+                    ownerMatches = ownRows[0]?.vid != null && String(ownRows[0].vid) === String(vendor.id);
+                }
+                if (!ownerMatches) {
+                    throw new Error("Ce produit n'est pas encore validé par Ahizan et ne vous appartient pas.");
+                }
             }
 
             // 1. Process Option Groups if provided
@@ -822,10 +860,10 @@ export class VendorShopResolver {
                         !!existingOffer?.rejectionReason;
 
                     let offerStatus: string;
-                    if (isCorrectionRequested) {
-                        offerStatus = 'pending'; // resubmission after superadmin comment
+                    if (isCorrectionRequested || !productIsValidated) {
+                        offerStatus = 'pending'; // resubmission after comment, or product not yet validated by back-office
                     } else {
-                        offerStatus = 'approved'; // new offer on Ahizan product or price/stock modification → auto-approve immediately
+                        offerStatus = 'approved'; // offer on a VALIDATED Ahizan product → auto-approve immediately
                     }
 
                     const savedOffer = await this.sellerOfferService.createOrUpdateOffer(
@@ -929,6 +967,7 @@ export class VendorShopResolver {
         if (!vendor) {
             throw new Error('No vendor profile found for this user');
         }
+        assertVendorApproved(vendor);
 
         const updated: SellerOffer[] = [];
         for (const off of offers) {
@@ -1093,7 +1132,7 @@ export class VendorShopResolver {
             .leftJoinAndSelect('variantOptions.group', 'variantOptionGroup')
             .leftJoinAndSelect('variantOptionGroup.translations', 'variantOptionGroupTranslations')
             .where('product.deletedAt IS NULL')
-            .andWhere("product.customFields.approvalStatus = 'approved'");
+            .andWhere("(product.customFields.approvalStatus IN ('approved', 'published') OR (product.customFieldsVendorid IS NULL AND product.customFields.approvalStatus IS NULL))");
 
         if (term && term.trim()) {
             const raw = term.trim().toLowerCase();
@@ -1121,6 +1160,9 @@ export class VendorShopResolver {
           .skip(skip || 0);
 
         const [items, totalItems] = await qb.getManyAndCount();
+        for (const it of items) {
+            (it as any).__isOfficialCatalogView = true;
+        }
         return { items, totalItems };
     }
 
@@ -1161,6 +1203,9 @@ export class VendorShopResolver {
                     ...og,
                     options: (og.options || []).filter((o: any) => (o.customFields?.moderationStatus || 'APPROVED') !== 'REJECTED'),
                 }));
+        }
+        if (product) {
+            (product as any).__isOfficialCatalogView = true;
         }
         return product;
     }
@@ -1253,6 +1298,7 @@ export class VendorShopResolver {
         if (!vendor) {
             throw new Error('No vendor profile found for this user');
         }
+        assertVendorApproved(vendor);
 
         // Ensure native Seller & Channel exist for this vendor
         if (!vendor.channelId || !vendor.sellerId) {
@@ -1293,7 +1339,7 @@ export class VendorShopResolver {
         // Get superadmin elevated context to execute core Vendure product creation
         const adminCtx = await this.vendorService.getSuperAdminContext(ctx);
 
-        return this.connection.withTransaction(adminCtx, async (transactionalCtx: RequestContext) => {
+        const createdProduct = await this.connection.withTransaction(adminCtx, async (transactionalCtx: RequestContext) => {
             // 2. Create Product with Translations, Assets, and Vendor customField
             const product = await this.productService.create(transactionalCtx, {
                 translations: [{
@@ -1699,6 +1745,38 @@ export class VendorShopResolver {
 
             return finalProduct;
         });
+
+        // ---- Post-commit steps (must run AFTER the transaction is committed) ----
+        // a) Vendor-scoped option groups/options created as DRAFT must move to PENDING when the
+        //    product is really submitted, otherwise they stay invisible/stuck forever.
+        if (!isDraft) {
+            await this.optionGroupGovernanceService.submitProductOptionsForReview(adminCtx, createdProduct.id).catch((e: any) => {
+                console.warn('[createMyProduct] submitProductOptionsForReview failed:', e?.message || e);
+            });
+        }
+
+        // b) Replace the previous draft SERVER-SIDE (no duplicates, no silently swallowed error).
+        //    Only an unpublished product owned by THIS vendor can be replaced.
+        if (draftIdToExclude && String(draftIdToExclude) !== String(createdProduct.id)) {
+            try {
+                const draftRows = await this.connection.rawConnection.query(
+                    `SELECT "customFieldsVendorid" AS vid, "customFieldsApprovalstatus" AS st FROM product WHERE id = $1 AND "deletedAt" IS NULL`,
+                    [Number(draftIdToExclude)]
+                );
+                const d = draftRows?.[0];
+                if (d && d.vid != null && String(d.vid) === String(vendor.id)
+                    && ['draft', 'pending', 'rejected', 'needs_information', 'correction_requested'].includes(String(d.st || ''))) {
+                    await this.deleteMyProduct(ctx, String(draftIdToExclude));
+                }
+            } catch (e: any) {
+                console.warn('[createMyProduct] could not replace previous draft', draftIdToExclude, e?.message || e);
+            }
+        }
+
+        // c) Make the new product/draft immediately visible in "my products".
+        this.vendorService.invalidateVendorProductsCache(vendor.id.toString());
+
+        return createdProduct;
     }
 
     /**
@@ -1715,10 +1793,11 @@ export class VendorShopResolver {
         if (!vendor) {
             throw new Error('No vendor profile found for this user');
         }
+        assertVendorApproved(vendor);
 
         const vendorIdStr = vendor.id.toString();
         const rawRes = await this.connection.rawConnection.query(`
-            SELECT p.id, p."customFieldsVendorid"
+            SELECT p.id, p."customFieldsVendorid", p."customFieldsApprovalstatus" AS "approvalStatus"
             FROM product p
             WHERE p.id = $1 AND p."deletedAt" IS NULL
         `, [id]);
@@ -1727,13 +1806,22 @@ export class VendorShopResolver {
             throw new Error('Product not found');
         }
 
-        const isOwner = String(rawRes[0].customFieldsVendorid) === vendorIdStr;
+        // Business rule: once the back-office has VALIDATED the product, the vendor can no longer
+        // change the product sheet (title, categories, options...). Only his OFFER stays editable
+        // (photo, price, stock, promo). So a validated product is always handled in "offer-only" mode.
+        const productIsValidated = ['approved', 'published'].includes(String(rawRes[0].approvalStatus || ''));
+        const isOwner = !productIsValidated && String(rawRes[0].customFieldsVendorid) === vendorIdStr;
         const { collectionIds, facetValueIds, name, description, shortDescription, variants, ...productInput } = input;
 
         // If the vendor is NOT the owner of the master product (e.g. greffed/affiliate offer):
         // We only update their SellerOffers for the specified variants without touching the official product metadata!
         if (!isOwner) {
             if (variants && Array.isArray(variants)) {
+                for (const v of variants) {
+                    if (v.price !== undefined) await this.validateMinimumPrice(ctx, v.price);
+                    if (v.stock !== undefined) await this.validateMinimumStock(ctx, v.stock);
+                    if (v.onPromotion && v.promotionalPrice !== undefined) await this.validateMinimumPrice(ctx, v.promotionalPrice);
+                }
                 for (const v of variants) {
                     if (v.id) {
                         await this.sellerOfferService.createOrUpdateOffer(ctx, vendor, v.id, {
@@ -2226,6 +2314,7 @@ export class VendorShopResolver {
         if (!vendor) {
             throw new Error('No vendor profile found for this user');
         }
+        assertVendorApproved(vendor);
 
         // Verify ownership via Product
         // We need to find the product associated with this variant
@@ -2317,6 +2406,7 @@ export class VendorShopResolver {
         if (!vendor) {
             throw new Error('No vendor profile found for this user');
         }
+        assertVendorApproved(vendor);
 
         const adminCtx = await this.vendorService.getSuperAdminContext(ctx);
         const vendorIdStr = vendor.id.toString();
@@ -2329,17 +2419,23 @@ export class VendorShopResolver {
         `, [id]);
         const prod = prodRows?.[0];
         const approval = (prod?.customFieldsApprovalstatus || '').toLowerCase();
-        const isUnpublished = prod && ['draft', 'pending', 'rejected'].includes(approval);
-        const isVendorOwner = prod && (String(prod.customFieldsVendorid) === vendorIdStr || !prod.customFieldsVendorid);
+        const isUnpublished = prod && ['draft', 'pending', 'rejected', 'needs_information', 'correction_requested'].includes(approval);
+        // Security: only the real owner may soft-delete an unpublished product (unowned products are NOT deletable by any vendor).
+        const isVendorOwner = prod && prod.customFieldsVendorid != null && String(prod.customFieldsVendorid) === vendorIdStr;
 
         // 1. Delete all seller offers of this vendor for variants of this product
-        await this.connection.rawConnection.query(`
+        const deletedOfferRows = await this.connection.rawConnection.query(`
             DELETE FROM seller_offer 
             WHERE "vendorId" = $1 
               AND "productVariantId" IN (
                 SELECT id FROM product_variant WHERE "productId" = $2
               )
+            RETURNING "productVariantId"
         `, [vendorIdStr, id]);
+        // Variants left without any offer must not remain buyable.
+        await this.sellerOfferService.disableVariantsWithoutOffers(
+            ((deletedOfferRows && (Array.isArray(deletedOfferRows[0]) ? deletedOfferRows[0] : deletedOfferRows)) || []).map((r: any) => Number(r.productVariantId))
+        );
 
         // 2. If vendor has a channel, remove vendor channel association from product & variants
         if (vendor.channelId) {
@@ -2576,15 +2672,33 @@ export class VendorShopResolver {
     }
 
     /**
+     * Security: only the customer who owns the order (or a SuperAdmin) may act on it.
+     */
+    private async assertCustomerOwnsOrder(ctx: RequestContext, orderId: string): Promise<void> {
+        if (ctx.userHasPermissions([Permission.SuperAdmin])) return;
+        if (!ctx.activeUserId) {
+            throw new Error('Authentification requise.');
+        }
+        const rows = await this.connection.rawConnection.query(
+            `SELECT c."userId" AS "userId" FROM "order" o INNER JOIN customer c ON c.id = o."customerId" WHERE o.id = $1`,
+            [Number(orderId)]
+        );
+        if (!rows.length || rows[0].userId == null || String(rows[0].userId) !== String(ctx.activeUserId)) {
+            throw new Error("Cette commande ne vous appartient pas.");
+        }
+    }
+
+    /**
      * Client drops reassigning items and continues with the rest
      */
     @Mutation()
-    @Allow(Permission.Owner, Permission.Public)
+    @Allow(Permission.Owner, Permission.Authenticated)
     async continueOrderWithoutReassigning(
         @Ctx() ctx: RequestContext,
         @Args('orderId') orderId: string,
         @Args('lineId') lineId?: string
     ): Promise<boolean> {
+        await this.assertCustomerOwnsOrder(ctx, orderId);
         return this.vendorService.continueOrderWithoutReassignedItems(ctx, orderId, lineId);
     }
 
@@ -2592,12 +2706,13 @@ export class VendorShopResolver {
      * Client accepts order without items from a specific cancelled vendor
      */
     @Mutation()
-    @Allow(Permission.Owner, Permission.Public)
+    @Allow(Permission.Owner, Permission.Authenticated)
     async acceptOrderWithoutCancelledVendor(
         @Ctx() ctx: RequestContext,
         @Args('orderId') orderId: string,
         @Args('vendorId') vendorId: string
     ): Promise<boolean> {
+        await this.assertCustomerOwnsOrder(ctx, orderId);
         return this.vendorService.acceptOrderWithoutCancelledVendor(ctx, orderId, vendorId);
     }
 
@@ -2605,11 +2720,12 @@ export class VendorShopResolver {
      * Customer cancels their entire order
      */
     @Mutation()
-    @Allow(Permission.Owner, Permission.Public)
+    @Allow(Permission.Owner, Permission.Authenticated)
     async cancelCustomerOrder(
         @Ctx() ctx: RequestContext,
         @Args('orderId') orderId: string
     ): Promise<boolean> {
+        await this.assertCustomerOwnsOrder(ctx, orderId);
         return this.vendorService.handleCustomerOrderCancellation(ctx, orderId);
     }
 
@@ -2963,7 +3079,9 @@ export class VendorShopResolver {
         let customer: Customer | null = null;
 
         // 1. If explicit customerId is provided (e.g. from Admin / Assisted Order)
-        if (input.customerId) {
+        // Security: an explicit customerId is only honoured for SuperAdmin (assisted orders).
+        // Everybody else can only act on the customer bound to his own session.
+        if (input.customerId && ctx.userHasPermissions([Permission.SuperAdmin])) {
             customer = (await this.customerService.findOne(ctx, input.customerId)) ?? null;
         }
 
@@ -3073,6 +3191,29 @@ export class ProductShopResolver {
 
     @ResolveField('variants')
     async variants(@Ctx() ctx: RequestContext, @Parent() product: Product): Promise<ProductVariant[]> {
+        // Back-office (Admin API) must see ALL variants (pending/rejected included) to be able to validate them.
+        // The vendor/storefront filtering below only applies to the Shop API.
+        if (ctx.apiType === 'admin' || (product as any).__isOfficialCatalogView) {
+            let adminVariants: ProductVariant[] = product.variants || [];
+            if (!adminVariants || adminVariants.length === 0) {
+                try {
+                    adminVariants = await this.connection.rawConnection.getRepository(ProductVariant).find({
+                        where: { product: { id: product.id }, deletedAt: IsNull() } as any,
+                        relations: ['translations', 'featuredAsset', 'options', 'options.group', 'options.translations', 'options.group.translations', 'productVariantPrices']
+                    }) as any || [];
+                } catch (e: any) {
+                    adminVariants = [];
+                }
+            }
+            if ((product as any).__isOfficialCatalogView) {
+                return (adminVariants || []).filter(v => {
+                    const st = (v.customFields as any)?.offerStatus || (v as any).customFieldsOfferstatus;
+                    return st !== 'REJECTED';
+                });
+            }
+            return adminVariants;
+        }
+
         let vendor: Vendor | null = null;
         try {
             if (ctx.activeUserId) {
@@ -3154,7 +3295,7 @@ export class ProductShopResolver {
         // A variant with offerStatus === 'PENDING' or 'REJECTED' MUST NEVER be exposed on Storefront!
         const approvedVariants = (allVariants || []).filter(v => {
             const offerStatus = (v.customFields as any)?.offerStatus || (v as any).customFieldsOfferstatus;
-            if (offerStatus === 'PENDING' || offerStatus === 'REJECTED') {
+            if (offerStatus === 'PENDING' || offerStatus === 'REJECTED' || offerStatus === 'CORRECTION_REQUESTED') {
                 return false;
             }
             return true;

@@ -956,7 +956,7 @@ export class MultivendorPlugin implements OnApplicationBootstrap {
                     } catch (e) {
                         // Silent — periodic sync errors should not crash the app
                     }
-                }, 60_000);
+                }, 300_000);
 
             } catch (err) {
                 console.error('[MultivendorPlugin] Reindex failed:', err);

@@ -87,7 +87,7 @@ export class CategoryGovernanceService {
                     COALESCE(ct.name, '') AS "proposedParentName",
                     p."customFieldsCategoryproposalstatus" AS "categoryProposalStatus",
                     v.id AS "vendorId",
-                    v."shopName" AS "vendorName"
+                    v.name AS "vendorName"
              FROM product p
              LEFT JOIN product_translation pt ON pt."baseId" = p.id AND pt."languageCode" = $1
              LEFT JOIN collection_translation ct ON ct."baseId" = p."customFieldsProposedparentcollectionid" AND ct."languageCode" = $1
@@ -161,6 +161,18 @@ export class CategoryGovernanceService {
             if (!cleanName) throw new Error('Nom de catégorie requis pour la création.');
 
             const parentId = params.parentCollectionId || ((product as any)?.customFields?.proposedParentCollectionId ? String((product as any).customFields.proposedParentCollectionId) : undefined);
+
+            // Prevent duplicate categories: if a matching active collection already exists, map to it instead of creating a duplicate.
+            const existingMatches = await this.suggestCategoryMatches(ctx, cleanName);
+            const exactMatch = existingMatches.find(m => m.score === 100);
+            if (exactMatch) {
+                await this.attachVariantsToCollection(ctx, variantIds, exactMatch.id);
+                await this.productService.update(ctx, {
+                    id: pid,
+                    customFields: { categoryProposalStatus: 'MAPPED' },
+                } as any);
+                return { success: true, collectionId: String(exactMatch.id) };
+            }
             const slug = this.optionGovernance.toSlugCode(cleanName) + '-' + Date.now().toString(36).slice(-4);
 
             const createdCollection = await this.collectionService.create(ctx, {

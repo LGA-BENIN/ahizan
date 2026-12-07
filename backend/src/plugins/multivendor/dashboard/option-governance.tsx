@@ -1,8 +1,7 @@
 import React, { useEffect, useState } from 'react';
 
 export const OptionGovernanceComponent: React.FC = () => {
-    const [activeSection, setActiveSection] = useState<'moderation' | 'duplicates' | 'aliases'>('moderation');
-    const [statusFilter, setStatusFilter] = useState<string>('ALL');
+    const [activeSection, setActiveSection] = useState<'aliases' | 'duplicates'>('aliases');
     const [groups, setGroups] = useState<any[]>([]);
     const [options, setOptions] = useState<any[]>([]);
     const [officialGroups, setOfficialGroups] = useState<any[]>([]);
@@ -10,8 +9,6 @@ export const OptionGovernanceComponent: React.FC = () => {
     const [optionClusters, setOptionClusters] = useState<any[]>([]);
     const [loading, setLoading] = useState(true);
     const [busyId, setBusyId] = useState<string | null>(null);
-    const [mergeTargetGroup, setMergeTargetGroup] = useState<Record<string, string>>({});
-    const [mergeTargetOption, setMergeTargetOption] = useState<Record<string, string>>({});
     const [aliasSearch, setAliasSearch] = useState('');
     const [manualGrpSrc, setManualGrpSrc] = useState('');
     const [manualGrpTgt, setManualGrpTgt] = useState('');
@@ -19,7 +16,7 @@ export const OptionGovernanceComponent: React.FC = () => {
     const [manualOptSrc, setManualOptSrc] = useState('');
     const [manualOptTgt, setManualOptTgt] = useState('');
 
-    const loadData = async (filter = statusFilter) => {
+    const loadData = async () => {
         setLoading(true);
         try {
             const res = await fetch('/admin-api', {
@@ -42,8 +39,8 @@ export const OptionGovernanceComponent: React.FC = () => {
                                 }
                             }
                             getGlobalOptionGroups {
-                                id code name
-                                options { id code name }
+                                id code name aliases
+                                options { id code name aliases }
                             }
                             detectOptionDuplicateClusters {
                                 groupClusters {
@@ -59,10 +56,14 @@ export const OptionGovernanceComponent: React.FC = () => {
                             }
                         }
                     `,
-                    variables: { status: filter },
+                    variables: { status: 'ALL' },
                 }),
             });
             const json = await res.json();
+            if (json.errors?.length) {
+                console.error('[OptionGovernance] GraphQL errors:', json.errors);
+                alert(`Erreur de chargement : ${json.errors[0].message}`);
+            }
             if (json.data?.pendingOptionGovernance) {
                 setGroups(json.data.pendingOptionGovernance.groups || []);
                 setOptions(json.data.pendingOptionGovernance.options || []);
@@ -82,8 +83,8 @@ export const OptionGovernanceComponent: React.FC = () => {
     };
 
     useEffect(() => {
-        loadData(statusFilter);
-    }, [statusFilter]);
+        loadData();
+    }, []);
 
     const runMutation = async (key: string, query: string, variables: any, msg: string) => {
         setBusyId(key);
@@ -99,20 +100,13 @@ export const OptionGovernanceComponent: React.FC = () => {
                 alert(`Erreur : ${json.errors[0].message}`);
                 return;
             }
-            await loadData(statusFilter);
+            await loadData();
             alert(msg);
         } catch (err: any) {
             alert(`Erreur : ${err?.message || 'inconnue'}`);
         } finally {
             setBusyId(null);
         }
-    };
-
-    const statusBadgeStyle = (status: string) => {
-        if (status === 'APPROVED') return { bg: '#dcfce7', color: '#166534' };
-        if (status === 'REJECTED') return { bg: '#fee2e2', color: '#991b1b' };
-        if (status === 'DRAFT') return { bg: '#f1f5f9', color: '#475569' };
-        return { bg: '#fef3c7', color: '#b45309' };
     };
 
     const totalDuplicatesCount = groupClusters.length + optionClusters.length;
@@ -123,11 +117,13 @@ export const OptionGovernanceComponent: React.FC = () => {
             map.set(String(og.id), { ...og, scopeLabel: 'Officiel', options: (og.options || []).filter((o: any) => !String(o.id).startsWith('canon_')) });
         }
         for (const lg of groups) {
+            if (lg.moderationStatus === 'REJECTED') continue;
             if (!map.has(String(lg.id))) {
                 map.set(String(lg.id), { ...lg, scopeLabel: lg.scope === 'VENDOR' ? 'Boutique' : 'Produit', options: [] });
             }
         }
         for (const lo of options) {
+            if (lo.moderationStatus === 'REJECTED') continue;
             const g = map.get(String(lo.groupId));
             if (g && !g.options.some((o: any) => String(o.id) === String(lo.id))) {
                 g.options.push(lo);
@@ -143,23 +139,23 @@ export const OptionGovernanceComponent: React.FC = () => {
             <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '12px', marginBottom: '18px' }}>
                 <div>
                     <h2 style={{ margin: '0 0 4px 0', fontSize: '20px', fontWeight: 800, color: '#0f172a' }}>
-                        🧩 Gestion &amp; Fusion des Options Marketplace
+                        🧩 Référentiel &amp; Fusion des Options
                     </h2>
                     <p style={{ margin: 0, fontSize: '13px', color: '#64748b' }}>
-                        Modérez les options proposées, détectez et fusionnez les doublons en lot, et gérez les alias officiels.
+                        Gérez les options officielles Ahizan, leurs alias et fusionnez les éventuels doublons (la modération des propositions se fait directement lors de l&apos;examen du produit).
                     </p>
                 </div>
                 <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                     <button
-                        onClick={() => setActiveSection('moderation')}
+                        onClick={() => setActiveSection('aliases')}
                         style={{
                             padding: '8px 14px', borderRadius: '8px', fontSize: '12px', fontWeight: 700, cursor: 'pointer',
-                            border: activeSection === 'moderation' ? '1px solid #0f172a' : '1px solid #cbd5e1',
-                            background: activeSection === 'moderation' ? '#0f172a' : '#ffffff',
-                            color: activeSection === 'moderation' ? '#ffffff' : '#334155',
+                            border: activeSection === 'aliases' ? '1px solid #0f172a' : '1px solid #cbd5e1',
+                            background: activeSection === 'aliases' ? '#0f172a' : '#ffffff',
+                            color: activeSection === 'aliases' ? '#ffffff' : '#334155',
                         }}
                     >
-                        📋 Propositions ({groups.length + options.length})
+                        🏷️ Référentiel Officiel &amp; Alias ({officialGroups.length})
                     </button>
                     <button
                         onClick={() => setActiveSection('duplicates')}
@@ -171,23 +167,12 @@ export const OptionGovernanceComponent: React.FC = () => {
                             display: 'flex', alignItems: 'center', gap: '6px',
                         }}
                     >
-                        <span>🤖 Détection &amp; Fusion Doublons</span>
+                        <span>🔀 Fusion des Doublons</span>
                         {totalDuplicatesCount > 0 && (
                             <span style={{ background: '#dc2626', color: '#fff', fontSize: '10px', padding: '1px 6px', borderRadius: '999px' }}>
                                 {totalDuplicatesCount}
                             </span>
                         )}
-                    </button>
-                    <button
-                        onClick={() => setActiveSection('aliases')}
-                        style={{
-                            padding: '8px 14px', borderRadius: '8px', fontSize: '12px', fontWeight: 700, cursor: 'pointer',
-                            border: activeSection === 'aliases' ? '1px solid #0f172a' : '1px solid #cbd5e1',
-                            background: activeSection === 'aliases' ? '#0f172a' : '#ffffff',
-                            color: activeSection === 'aliases' ? '#ffffff' : '#334155',
-                        }}
-                    >
-                        🏷️ Référentiel Officiel &amp; Alias ({officialGroups.length})
                     </button>
                 </div>
             </div>
@@ -439,7 +424,7 @@ export const OptionGovernanceComponent: React.FC = () => {
                                         </div>
                                         <button
                                             onClick={() => {
-                                                const raw = window.prompt(`Synonymes / alias pour "${g.name}" (séparés par des virgules) :`, '');
+                                                const raw = window.prompt(`Synonymes / alias pour "${g.name}" (séparés par des virgules) :`, (g.aliases || []).join(', '));
                                                 if (raw === null) return;
                                                 const aliases = raw.split(',').map((s) => s.trim()).filter(Boolean);
                                                 runMutation(
@@ -462,7 +447,7 @@ export const OptionGovernanceComponent: React.FC = () => {
                                                 title={String(o.id).startsWith('canon_') ? 'Valeur canonique virtuelle' : 'Cliquer pour définir des alias'}
                                                 onClick={() => {
                                                     if (String(o.id).startsWith('canon_')) return;
-                                                    const raw = window.prompt(`Synonymes / alias pour la valeur "${o.name}" (séparés par des virgules) :`, '');
+                                                    const raw = window.prompt(`Synonymes / alias pour la valeur "${o.name}" (séparés par des virgules) :`, (o.aliases || []).join(', '));
                                                     if (raw === null) return;
                                                     const aliases = raw.split(',').map((s) => s.trim()).filter(Boolean);
                                                     runMutation(
@@ -481,257 +466,50 @@ export const OptionGovernanceComponent: React.FC = () => {
                                 </div>
                             ))}
                     </div>
-                </div>
-            ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-                    <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                        {[
-                            { key: 'ALL', label: 'Tous non-globaux' },
-                            { key: 'PENDING', label: 'En attente' },
-                            { key: 'DRAFT', label: 'Brouillons' },
-                            { key: 'APPROVED', label: 'Approuvés (local)' },
-                            { key: 'REJECTED', label: 'Rejetés' },
-                        ].map((tab) => (
-                            <button
-                                key={tab.key}
-                                onClick={() => setStatusFilter(tab.key)}
-                                style={{
-                                    padding: '6px 12px',
-                                    borderRadius: '8px',
-                                    fontSize: '12px',
-                                    fontWeight: 700,
-                                    cursor: 'pointer',
-                                    border: statusFilter === tab.key ? '1px solid #0f172a' : '1px solid #cbd5e1',
-                                    background: statusFilter === tab.key ? '#0f172a' : '#ffffff',
-                                    color: statusFilter === tab.key ? '#ffffff' : '#334155',
-                                }}
-                            >
-                                {tab.label}
-                            </button>
-                        ))}
-                    </div>
-
-                    {/* 1. Option Groups */}
-                    <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '14px', padding: '18px' }}>
-                        <h3 style={{ margin: '0 0 12px 0', fontSize: '15px', fontWeight: 800, color: '#0f172a' }}>
-                            Groupes d&apos;options proposés / locaux ({groups.length})
-                        </h3>
-                        {groups.length === 0 ? (
-                            <p style={{ margin: 0, fontSize: '13px', color: '#64748b' }}>Aucun groupe d&apos;options dans ce filtre.</p>
-                        ) : (
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                                {groups.map((grp) => {
-                                    const st = statusBadgeStyle(grp.moderationStatus);
-                                    return (
-                                        <div key={grp.id} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '10px', padding: '12px', borderRadius: '10px', border: '1px solid #e2e8f0', background: '#f8fafc' }}>
+                    {/* Local / Vendor groups that can be promoted to GLOBAL (all sellers) */}
+                    {(() => {
+                        const promotable = groups.filter((g) => g.scope !== 'GLOBAL' && g.moderationStatus !== 'REJECTED' && g.moderationStatus !== 'DRAFT');
+                        if (promotable.length === 0) return null;
+                        return (
+                            <div style={{ marginTop: '20px', paddingTop: '16px', borderTop: '1px solid #e2e8f0' }}>
+                                <h4 style={{ margin: '0 0 6px 0', fontSize: '14px', fontWeight: 800, color: '#0f172a' }}>
+                                    🌟 Groupes spéciaux des vendeurs ({promotable.length}) — Promouvoir en Officiel (tous vendeurs)
+                                </h4>
+                                <p style={{ margin: '0 0 12px 0', fontSize: '12px', color: '#64748b' }}>
+                                    Transformez un groupe d&apos;options créé par un vendeur en groupe officiel global disponible pour tous les vendeurs.
+                                </p>
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                                    {promotable.map((grp) => (
+                                        <div key={grp.id} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '10px', padding: '10px 12px', borderRadius: '10px', border: '1px solid #e2e8f0', background: '#f8fafc' }}>
                                             <div>
-                                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
-                                                    <strong style={{ fontSize: '14px', color: '#0f172a' }}>{grp.name}</strong>
-                                                    <span style={{ fontSize: '11px', fontWeight: 700, padding: '2px 8px', borderRadius: '999px', background: '#e2e8f0', color: '#334155' }}>
-                                                        {grp.scope === 'VENDOR' ? 'Boutique' : grp.scope === 'GLOBAL' ? 'Officiel' : 'Produit'}
-                                                    </span>
-                                                    <span style={{ fontSize: '11px', fontWeight: 700, padding: '2px 8px', borderRadius: '999px', background: st.bg, color: st.color }}>
-                                                        {grp.moderationStatus}
-                                                    </span>
-                                                    <span style={{ fontSize: '11px', color: '#64748b' }}>
-                                                        {grp.usageCount} produit(s)
-                                                    </span>
-                                                </div>
-                                                <div style={{ fontSize: '12px', color: '#64748b' }}>
-                                                    {grp.vendorName ? `Vendeur : ${grp.vendorName}` : 'Vendeur inconnu'}
-                                                    {grp.sourceProductName ? ` • Produit : ${grp.sourceProductName}` : ''}
-                                                </div>
+                                                <strong style={{ fontSize: '13px', color: '#0f172a' }}>{grp.name}</strong>{' '}
+                                                <span style={{ fontSize: '11px', color: '#64748b' }}>({grp.code} • {grp.scope === 'VENDOR' ? 'Boutique' : 'Produit'} • {grp.usageCount} produit(s))</span>
+                                                {grp.vendorName && <div style={{ fontSize: '11px', color: '#64748b' }}>Créé par : {grp.vendorName}</div>}
                                             </div>
-                                            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px' }}>
-                                                <button
-                                                    disabled={busyId === `g-loc-${grp.id}`}
-                                                    onClick={() => {
-                                                        const corrected = window.prompt('Nom corrigé :', grp.name);
-                                                        if (corrected === null) return;
-                                                        runMutation(
-                                                            `g-loc-${grp.id}`,
-                                                            `mutation($id: ID!, $scope: String!, $correctedName: String) { adminApproveOptionLocal(entityType: "GROUP", id: $id, scope: $scope, correctedName: $correctedName) }`,
-                                                            { id: grp.id, scope: grp.scope === 'VENDOR' ? 'VENDOR' : 'PRODUCT', correctedName: corrected },
-                                                            '✅ Groupe validé en local.',
-                                                        );
-                                                    }}
-                                                    style={{ padding: '5px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', background: '#fff', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
-                                                >
-                                                    ✓ Valider local
-                                                </button>
-                                                <button
-                                                    disabled={busyId === `g-pro-${grp.id}`}
-                                                    onClick={() => {
-                                                        const corrected = window.prompt('Nom officiel global :', grp.name);
-                                                        if (corrected === null) return;
-                                                        runMutation(
-                                                            `g-pro-${grp.id}`,
-                                                            `mutation($id: ID!, $correctedName: String) { adminPromoteOptionToGlobal(entityType: "GROUP", id: $id, correctedName: $correctedName) }`,
-                                                            { id: grp.id, correctedName: corrected },
-                                                            '🌟 Groupe promu en Officiel Global.',
-                                                        );
-                                                    }}
-                                                    style={{ padding: '5px 10px', borderRadius: '6px', border: 'none', background: '#166534', color: '#fff', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
-                                                >
-                                                    ★ Promouvoir Officiel
-                                                </button>
-                                                <select
-                                                    value={mergeTargetGroup[grp.id] || ''}
-                                                    onChange={(e) => setMergeTargetGroup(prev => ({ ...prev, [grp.id]: e.target.value }))}
-                                                    style={{ fontSize: '11px', padding: '5px 8px', borderRadius: '6px', border: '1px solid #cbd5e1' }}
-                                                >
-                                                    <option value="">Fusionner vers officiel...</option>
-                                                    {officialGroups.filter((og) => og.id !== grp.id).map((og) => (
-                                                        <option key={og.id} value={og.id}>{og.name}</option>
-                                                    ))}
-                                                </select>
-                                                {mergeTargetGroup[grp.id] && (
-                                                    <button
-                                                        disabled={busyId === `g-mrg-${grp.id}`}
-                                                        onClick={() => runMutation(
-                                                            `g-mrg-${grp.id}`,
-                                                            `mutation($src: ID!, $tgt: ID!) { adminMergeOptionGroup(sourceGroupId: $src, targetGroupId: $tgt, addAlias: true) }`,
-                                                            { src: grp.id, tgt: mergeTargetGroup[grp.id] },
-                                                            '🔀 Groupe fusionné sans casser les variantes !',
-                                                        )}
-                                                        style={{ padding: '5px 10px', borderRadius: '6px', border: 'none', background: '#0369a1', color: '#fff', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
-                                                    >
-                                                        Fusionner
-                                                    </button>
-                                                )}
-                                                <button
-                                                    disabled={busyId === `g-rej-${grp.id}`}
-                                                    onClick={() => runMutation(
-                                                        `g-rej-${grp.id}`,
-                                                        `mutation($id: ID!) { adminRejectOptionGovernance(entityType: "GROUP", id: $id) }`,
-                                                        { id: grp.id },
-                                                        '❌ Groupe rejeté.',
-                                                    )}
-                                                    style={{ padding: '5px 8px', borderRadius: '6px', border: '1px solid #fca5a5', background: '#fee2e2', color: '#991b1b', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
-                                                >
-                                                    Rejeter
-                                                </button>
-                                            </div>
+                                            <button
+                                                disabled={busyId === `g-pro-${grp.id}`}
+                                                onClick={() => {
+                                                    const corrected = window.prompt('Nom officiel pour tous les vendeurs :', grp.name);
+                                                    if (corrected === null) return;
+                                                    runMutation(
+                                                        `g-pro-${grp.id}`,
+                                                        `mutation($id: ID!, $correctedName: String) { adminPromoteOptionToGlobal(entityType: "GROUP", id: $id, correctedName: $correctedName) }`,
+                                                        { id: grp.id, correctedName: corrected },
+                                                        `🌟 "${corrected || grp.name}" est maintenant Officiel pour tous les vendeurs !`,
+                                                    );
+                                                }}
+                                                style={{ padding: '6px 12px', borderRadius: '8px', border: 'none', background: '#166534', color: '#fff', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
+                                            >
+                                                ★ Rendre Officiel (tous vendeurs)
+                                            </button>
                                         </div>
-                                    );
-                                })}
+                                    ))}
+                                </div>
                             </div>
-                        )}
-                    </div>
-
-                    {/* 2. Option Values */}
-                    <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '14px', padding: '18px' }}>
-                        <h3 style={{ margin: '0 0 12px 0', fontSize: '15px', fontWeight: 800, color: '#0f172a' }}>
-                            Valeurs d&apos;options proposées / locales ({options.length})
-                        </h3>
-                        {options.length === 0 ? (
-                            <p style={{ margin: 0, fontSize: '13px', color: '#64748b' }}>Aucune valeur d&apos;option dans ce filtre.</p>
-                        ) : (
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                                {options.map((opt) => {
-                                    const st = statusBadgeStyle(opt.moderationStatus);
-                                    const parentOfficial = officialGroups.find((og) => og.id === opt.groupId);
-                                    const candidateTargets = (parentOfficial?.options || []).filter((o: any) => o.id !== opt.id && !String(o.id).startsWith('canon_'));
-                                    return (
-                                        <div key={opt.id} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '10px', padding: '10px 12px', borderRadius: '10px', border: '1px solid #e2e8f0', background: '#f8fafc' }}>
-                                            <div>
-                                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '2px' }}>
-                                                    <span style={{ fontSize: '12px', color: '#64748b', fontWeight: 600 }}>{opt.groupName} :</span>
-                                                    <strong style={{ fontSize: '13px', color: '#0f172a' }}>{opt.name}</strong>
-                                                    <span style={{ fontSize: '10px', fontWeight: 700, padding: '2px 7px', borderRadius: '999px', background: st.bg, color: st.color }}>
-                                                        {opt.moderationStatus}
-                                                    </span>
-                                                    <span style={{ fontSize: '11px', color: '#64748b' }}>
-                                                        {opt.usageCount} variante(s)
-                                                    </span>
-                                                </div>
-                                                <div style={{ fontSize: '11px', color: '#64748b' }}>
-                                                    {opt.vendorName ? `Vendeur : ${opt.vendorName}` : 'Vendeur inconnu'}
-                                                    {opt.sourceProductName ? ` • Produit : ${opt.sourceProductName}` : ''}
-                                                </div>
-                                            </div>
-                                            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px' }}>
-                                                <button
-                                                    disabled={busyId === `o-loc-${opt.id}`}
-                                                    onClick={() => {
-                                                        const corrected = window.prompt('Corriger la valeur :', opt.name);
-                                                        if (corrected === null) return;
-                                                        runMutation(
-                                                            `o-loc-${opt.id}`,
-                                                            `mutation($id: ID!, $scope: String!, $correctedName: String) { adminApproveOptionLocal(entityType: "OPTION", id: $id, scope: $scope, correctedName: $correctedName) }`,
-                                                            { id: opt.id, scope: opt.scope === 'VENDOR' ? 'VENDOR' : 'PRODUCT', correctedName: corrected },
-                                                            '✅ Valeur validée en local.',
-                                                        );
-                                                    }}
-                                                    style={{ padding: '4px 9px', borderRadius: '6px', border: '1px solid #cbd5e1', background: '#fff', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
-                                                >
-                                                    ✓ Local
-                                                </button>
-                                                <button
-                                                    disabled={busyId === `o-pro-${opt.id}`}
-                                                    onClick={() => {
-                                                        const corrected = window.prompt('Nom officiel :', opt.name);
-                                                        if (corrected === null) return;
-                                                        runMutation(
-                                                            `o-pro-${opt.id}`,
-                                                            `mutation($id: ID!, $correctedName: String) { adminPromoteOptionToGlobal(entityType: "OPTION", id: $id, correctedName: $correctedName) }`,
-                                                            { id: opt.id, correctedName: corrected },
-                                                            '🌟 Valeur promue en Officiel.',
-                                                        );
-                                                    }}
-                                                    style={{ padding: '4px 9px', borderRadius: '6px', border: 'none', background: '#166534', color: '#fff', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
-                                                >
-                                                    ★ Global
-                                                </button>
-                                                {candidateTargets.length > 0 && (
-                                                    <>
-                                                        <select
-                                                            value={mergeTargetOption[opt.id] || ''}
-                                                            onChange={(e) => setMergeTargetOption(prev => ({ ...prev, [opt.id]: e.target.value }))}
-                                                            style={{ fontSize: '11px', padding: '4px 6px', borderRadius: '6px', border: '1px solid #cbd5e1' }}
-                                                        >
-                                                            <option value="">Fusionner vers...</option>
-                                                            {candidateTargets.map((co: any) => (
-                                                                <option key={co.id} value={co.id}>{co.name}</option>
-                                                            ))}
-                                                        </select>
-                                                        {mergeTargetOption[opt.id] && (
-                                                            <button
-                                                                disabled={busyId === `o-mrg-${opt.id}`}
-                                                                onClick={() => runMutation(
-                                                                    `o-mrg-${opt.id}`,
-                                                                    `mutation($src: ID!, $tgt: ID!) { adminMergeOptionValue(sourceOptionId: $src, targetOptionId: $tgt, addAlias: true) }`,
-                                                                    { src: opt.id, tgt: mergeTargetOption[opt.id] },
-                                                                    '🔀 Valeur fusionnée !',
-                                                                )}
-                                                                style={{ padding: '4px 9px', borderRadius: '6px', border: 'none', background: '#0369a1', color: '#fff', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
-                                                            >
-                                                                OK
-                                                            </button>
-                                                        )}
-                                                    </>
-                                                )}
-                                                <button
-                                                    disabled={busyId === `o-rej-${opt.id}`}
-                                                    onClick={() => runMutation(
-                                                        `o-rej-${opt.id}`,
-                                                        `mutation($id: ID!) { adminRejectOptionGovernance(entityType: "OPTION", id: $id) }`,
-                                                        { id: opt.id },
-                                                        '❌ Valeur rejetée.',
-                                                    )}
-                                                    style={{ padding: '4px 8px', borderRadius: '6px', border: '1px solid #fca5a5', background: '#fee2e2', color: '#991b1b', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
-                                                >
-                                                    Rejeter
-                                                </button>
-                                            </div>
-                                        </div>
-                                    );
-                                })}
-                            </div>
-                        )}
-                    </div>
+                        );
+                    })()}
                 </div>
-            )}
+            ) : null}
         </div>
     );
 };

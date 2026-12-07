@@ -21,6 +21,7 @@ export const CategoryProposalBanner: React.FC<CategoryProposalBannerProps> = ({
     const [nameEdit, setNameEdit] = useState('');
     const [parentId, setParentId] = useState('');
     const [showParentTree, setShowParentTree] = useState(false);
+    const [existingMatches, setExistingMatches] = useState<Array<{ id: string; name: string; parentName?: string | null; score: number }>>([]);
 
     const findCollectionName = (nodes: any[], targetId: string): string | null => {
         for (const n of nodes || []) {
@@ -60,6 +61,10 @@ export const CategoryProposalBanner: React.FC<CategoryProposalBannerProps> = ({
             .then((r) => r.json())
             .then((json) => {
                 if (cancelled) return;
+                if (json.errors?.length) {
+                    console.error('[CategoryProposalBanner] GraphQL error:', json.errors[0]?.message);
+                    return;
+                }
                 const cf = json.data?.product?.customFields;
                 if (cf?.proposedCategoryName) {
                     setProposalName(cf.proposedCategoryName);
@@ -80,19 +85,50 @@ export const CategoryProposalBanner: React.FC<CategoryProposalBannerProps> = ({
         };
     }, [productId]);
 
+    useEffect(() => {
+        const q = (nameEdit || '').trim();
+        if (!q || ['APPROVED', 'MAPPED', 'REJECTED'].includes(proposalStatus)) {
+            setExistingMatches([]);
+            return;
+        }
+        let cancelled = false;
+        const timer = setTimeout(() => {
+            fetch('/admin-api', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                credentials: 'include',
+                body: JSON.stringify({
+                    query: `query SuggestCat($q: String!) { suggestCategoryMatches(query: $q) { id name parentName score } }`,
+                    variables: { q },
+                }),
+            })
+                .then((r) => r.json())
+                .then((json) => {
+                    if (!cancelled && json.data?.suggestCategoryMatches) {
+                        setExistingMatches(json.data.suggestCategoryMatches.filter((m: any) => m.score >= 70));
+                    }
+                })
+                .catch(() => {});
+        }, 250);
+        return () => {
+            cancelled = true;
+            clearTimeout(timer);
+        };
+    }, [nameEdit, proposalStatus]);
+
     if (loading || !proposalName) return null;
 
-    const handleResolve = async (action: 'CREATE_AND_APPROVE' | 'MAP_TO_EXISTING' | 'REJECT') => {
+    const handleResolve = async (action: 'CREATE_AND_APPROVE' | 'MAP_TO_EXISTING' | 'REJECT', overrideTargetId?: string) => {
         if (!productId) return;
         let rejectionReason: string | undefined;
         let targetCollectionId: string | undefined;
 
         if (action === 'MAP_TO_EXISTING') {
-            if (!currentSelectedIds || currentSelectedIds.length === 0) {
+            targetCollectionId = overrideTargetId || (currentSelectedIds && currentSelectedIds.length > 0 ? currentSelectedIds[currentSelectedIds.length - 1] : undefined);
+            if (!targetCollectionId) {
                 alert('Cochez d’abord une ou plusieurs catégories dans l’arbre ci-dessous.');
                 return;
             }
-            targetCollectionId = currentSelectedIds[currentSelectedIds.length - 1];
         }
 
         if (action === 'REJECT') {
@@ -179,7 +215,34 @@ export const CategoryProposalBanner: React.FC<CategoryProposalBannerProps> = ({
                 </span>
             </div>
 
+            {['APPROVED', 'MAPPED', 'REJECTED'].includes(proposalStatus) ? (
+                <div style={{ fontSize: '12px', color: '#cbd5e1', background: '#1e293b', padding: '10px 12px', borderRadius: '8px', border: '1px solid #334155' }}>
+                    {proposalStatus === 'APPROVED' && '✅ Proposition déjà approuvée et catégorie créée.'}
+                    {proposalStatus === 'MAPPED' && '🔀 Proposition déjà reclassée vers une catégorie existante.'}
+                    {proposalStatus === 'REJECTED' && '❌ Proposition refusée.'}
+                </div>
+            ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                {existingMatches.length > 0 && (
+                    <div style={{ background: '#451a03', border: '1px solid #f59e0b', borderRadius: '10px', padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                        <div style={{ fontSize: '12px', fontWeight: 800, color: '#fde68a' }}>
+                            ⚠️ Cette catégorie existe déjà sur la plateforme :
+                        </div>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                            {existingMatches.map((m) => (
+                                <button
+                                    key={m.id}
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => handleResolve('MAP_TO_EXISTING', m.id)}
+                                    style={{ background: '#0284c7', color: '#fff', border: 'none', padding: '5px 10px', borderRadius: '6px', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
+                                >
+                                    ✓ Utiliser « {m.parentName ? `${m.parentName} › ` : ''}{m.name} » ({m.score}%)
+                                </button>
+                            ))}
+                        </div>
+                    </div>
+                )}
                 <div style={{ background: '#1e293b', padding: '12px', borderRadius: '10px', border: '1px solid #334155', display: 'flex', flexDirection: 'column', gap: '8px' }}>
                     <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
                         <span style={{ fontSize: '11px', fontWeight: 800, color: '#4ade80', textTransform: 'uppercase' }}>
@@ -202,14 +265,20 @@ export const CategoryProposalBanner: React.FC<CategoryProposalBannerProps> = ({
                             placeholder="Nom officiel de la catégorie"
                             style={{ flex: 1, minWidth: '200px', padding: '8px 10px', borderRadius: '8px', border: '1px solid #475569', background: '#0f172a', color: '#ffffff', fontSize: '12px', fontWeight: 600 }}
                         />
-                        <button
-                            type="button"
-                            disabled={busy || !nameEdit.trim()}
-                            onClick={() => handleResolve('CREATE_AND_APPROVE')}
-                            style={{ background: '#dc2626', color: '#ffffff', border: 'none', padding: '8px 14px', borderRadius: '8px', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
-                        >
-                            {busy ? '⏳...' : '★ Créer & sélectionner'}
-                        </button>
+                        {(() => {
+                            const hasExactMatch = existingMatches.some((m) => m.score === 100);
+                            return (
+                                <button
+                                    type="button"
+                                    disabled={busy || !nameEdit.trim() || hasExactMatch}
+                                    title={hasExactMatch ? 'Cette catégorie existe déjà : cliquez sur Utiliser ci-dessus' : 'Créer une nouvelle catégorie'}
+                                    onClick={() => handleResolve('CREATE_AND_APPROVE')}
+                                    style={{ background: hasExactMatch ? '#475569' : '#dc2626', color: '#ffffff', border: 'none', padding: '8px 14px', borderRadius: '8px', fontSize: '12px', fontWeight: 700, cursor: hasExactMatch ? 'not-allowed' : 'pointer', opacity: hasExactMatch ? 0.6 : 1 }}
+                                >
+                                    {busy ? '⏳...' : hasExactMatch ? 'Existe déjà (voir ci-dessus)' : '★ Créer & sélectionner'}
+                                </button>
+                            );
+                        })()}
                         <button
                             type="button"
                             disabled={busy || currentSelectedIds.length === 0}
@@ -243,6 +312,7 @@ export const CategoryProposalBanner: React.FC<CategoryProposalBannerProps> = ({
                     )}
                 </div>
             </div>
+            )}
         </div>
     );
 };

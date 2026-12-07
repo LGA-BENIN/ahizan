@@ -1762,7 +1762,7 @@ export function ProductValidationCockpit({ productId, isOpen, onClose, onRefresh
                                                                 <div style={{ flex: 1, minWidth: 0 }}>
                                                                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '4px' }}>
                                                                         <div>
-                                                                            <span style={{ fontWeight: 700, fontSize: '13px', color: '#0f172a' }}>{(offer.price / 100).toLocaleString('fr-FR')} FCFA</span>
+                                                                            <span style={{ fontWeight: 700, fontSize: '13px', color: '#0f172a' }}>{(offer.price || 0).toLocaleString('fr-FR')} FCFA</span>
                                                                             <span style={{ marginLeft: '8px', fontSize: '11px', color: '#64748b' }}>Stock: {offer.stockOnHand}</span>
                                                                             {vendorChannel && (
                                                                                 <span style={{ marginLeft: '8px', fontSize: '10px', background: '#dbeafe', color: '#1e40af', padding: '1px 5px', borderRadius: '4px', fontWeight: 700 }}>
@@ -1836,7 +1836,7 @@ export function ProductValidationCockpit({ productId, isOpen, onClose, onRefresh
                                             <div>
                                                 <div style={{ fontWeight: 700, fontSize: '13px', color: '#0f172a' }}>{offer.name}</div>
                                                 <div style={{ fontSize: '11px', color: '#64748b', marginTop: '2px' }}>
-                                                    Prix: <span style={{ fontWeight: 700, color: '#0f172a' }}>{(offer.price / 100).toLocaleString('fr-FR')} FCFA</span> | Stock: {offer.stockOnHand}
+                                                    Prix: <span style={{ fontWeight: 700, color: '#0f172a' }}>{(offer.price || 0).toLocaleString('fr-FR')} FCFA</span> | Stock: {offer.stockOnHand}
                                                     {offer.options && offer.options.length > 0 && (
                                                         <span style={{ marginLeft: '8px', color: '#b45309', fontWeight: 600 }}>
                                                             [Options: {offer.options.map((o: any) => `${o.group?.name || 'Opt'}: ${o.name}`).join(' + ')}]

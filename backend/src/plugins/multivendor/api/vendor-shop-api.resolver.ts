@@ -173,6 +173,15 @@ export class VendorShopApiResolver {
         if (!vendor) {
             throw new Error('No vendor profile found for this user');
         }
+        // Security: a vendor may only delete an order that belongs to him.
+        const order = await this.orderService.findOne(ctx, orderId, ['customFields.vendor']);
+        if (!order) {
+            throw new Error('Order not found');
+        }
+        const orderVendor = (order.customFields as any)?.vendor;
+        if (!orderVendor || String(orderVendor.id) !== String(vendor.id)) {
+            throw new Error('You do not have permission to delete this order');
+        }
         return this.vendorService.deleteOrderAdmin(ctx, orderId);
     }
 }

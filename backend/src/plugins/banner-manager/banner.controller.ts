@@ -59,15 +59,22 @@ export class BannerAdminController {
         return this.bannerService.getActiveFlashVersions();
     }
 
+    private generalConfigCache: { expiresAt: number; data: any } | null = null;
+
     @Get('general-config')
     async getGeneralConfig() {
-        console.log('[BannerAdminController] Fetching general-config...');
-        return this.bannerService.getGeneralConfig();
+        if (this.generalConfigCache && this.generalConfigCache.expiresAt > Date.now()) {
+            return this.generalConfigCache.data;
+        }
+        const data = await this.bannerService.getGeneralConfig();
+        this.generalConfigCache = { expiresAt: Date.now() + 30_000, data };
+        return data;
     }
 
     @Post('general-config')
     async saveGeneralConfig(@Body() config: any) {
         await this.bannerService.saveGeneralConfig(config);
+        this.generalConfigCache = null;
         return { success: true };
     }
 

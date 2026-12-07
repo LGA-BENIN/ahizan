@@ -8,6 +8,8 @@ import Link from 'next/link';
 import { Button } from '@/components/ui/button';
 import ProductListTable from '@/components/dashboard/products/product-list-table';
 
+export const dynamic = 'force-dynamic';
+
 export default async function ProductListPage() {
     // Force recompile
     const token = await getAuthToken();

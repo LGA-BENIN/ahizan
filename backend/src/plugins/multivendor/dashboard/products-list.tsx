@@ -1776,12 +1776,12 @@ export function ProductListComponent() {
 
     // Quick Action Handlers
     const handleQuickApprove = (product: MarketplaceProduct) => {
-        if (confirm(`Adopter et publier "${product.name}" au catalogue officiel Ahizan (la fiche produit sera validée, les offres resteront à valider individuellement) ?`)) {
+        if (confirm(`Adopter et publier "${product.name}" au catalogue officiel Ahizan (la fiche produit et les offres associées seront validées) ?`)) {
             approvalMutation.mutate({
                 id: product.id,
                 approvalStatus: 'approved',
                 convertToOfficialCatalog: true,
-                approveVendorOffer: false,
+                approveVendorOffer: true,
                 rejectionReason: '',
             });
         }
@@ -2007,7 +2007,7 @@ export function ProductListComponent() {
                 optionGroups: data.optionGroups && data.optionGroups.length > 0
                     ? data.optionGroups.map((g: any) => ({ name: g.name, values: g.values }))
                     : undefined,
-                approveVendorOffer: false, // Do not auto-approve seller offers; admin approves declinations and offers manually!
+                approveVendorOffer: true, // Auto-approve seller offers when validating the product sheet
                 selectedImages: formattedImages.length > 0 ? formattedImages : undefined,
             });
 

@@ -6,7 +6,8 @@ import {
     ProductVariantPriceCalculationStrategy, 
     ProductVariantPriceCalculationArgs,
     TransactionalConnection,
-    Injector
+    Injector,
+    idsAreEqual
 } from '@vendure/core';
 import { SellerOffer } from '../entities/seller-offer.entity';
 
@@ -43,9 +44,15 @@ export class PromotionalOrderItemPriceCalculationStrategy implements OrderItemPr
         // 1. If a specific SellerOffer ID is assigned to the line
         if (sellerOfferId) {
             const offer = await this.connection.getRepository(ctx, SellerOffer).findOne({
-                where: { id: sellerOfferId }
+                where: { id: sellerOfferId },
+                relations: ['productVariant'],
             });
-            if (offer) {
+            if (
+                offer &&
+                offer.status === 'approved' &&
+                offer.productVariant &&
+                idsAreEqual(offer.productVariant.id, productVariant.id)
+            ) {
                 price = offer.onPromotion && offer.promotionalPrice ? Number(offer.promotionalPrice) : Number(offer.price);
                 return {
                     price: Number(price),
@@ -59,7 +66,8 @@ export class PromotionalOrderItemPriceCalculationStrategy implements OrderItemPr
             const offer = await this.connection.getRepository(ctx, SellerOffer).findOne({
                 where: {
                     vendor: { id: vendorId },
-                    productVariant: { id: productVariant.id }
+                    productVariant: { id: productVariant.id },
+                    status: 'approved' as any,
                 }
             });
             if (offer) {
@@ -110,9 +118,11 @@ export class AhizanProductVariantPriceCalculationStrategy implements ProductVari
             });
 
             if (offers.length > 0) {
-                const minPrice = Math.min(...offers.map(o => o.price));
-                if (minPrice > 0) {
-                    price = minPrice;
+                const effectivePrices = offers
+                    .map(o => (o.onPromotion && o.promotionalPrice && o.promotionalPrice > 0) ? Number(o.promotionalPrice) : Number(o.price))
+                    .filter(p => p > 0);
+                if (effectivePrices.length > 0) {
+                    price = Math.min(...effectivePrices);
                 }
             }
         } catch (err) {

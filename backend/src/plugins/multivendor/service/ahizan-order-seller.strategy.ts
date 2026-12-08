@@ -77,9 +77,13 @@ export class AhizanOrderSellerStrategy implements OrderSellerStrategy {
         if (!vendorId && sellerOfferId) {
             const offer = await this.connection.getRepository(ctx, SellerOffer).findOne({
                 where: { id: sellerOfferId },
-                relations: ['vendor'],
+                relations: ['vendor', 'productVariant'],
             });
-            if (offer?.vendor) {
+            if (
+                offer?.vendor &&
+                offer.status === 'approved' &&
+                (!variantId || (offer.productVariant && idsAreEqual(offer.productVariant.id, variantId)))
+            ) {
                 vendorId = offer.vendor.id;
             }
         }
@@ -225,9 +229,41 @@ export class AhizanOrderSellerStrategy implements OrderSellerStrategy {
 
     /**
      * Hook called after seller sub-orders have been created.
-     * Computes commissions for each seller order.
+     * Decrements SellerOffer stock and computes commissions for each seller order.
      */
     async afterSellerOrdersCreated(ctx: RequestContext, aggregateOrder: Order, sellerOrders: Order[]): Promise<void> {
+        try {
+            await this.entityHydrator.hydrate(ctx, aggregateOrder, {
+                relations: ['lines', 'lines.productVariant', 'lines.customFields.assignedVendor'],
+            });
+            for (const line of aggregateOrder.lines || []) {
+                const qty = Number(line.quantity || 0);
+                if (qty <= 0 || !line.productVariant?.id) continue;
+                const sellerOfferId = (line.customFields as any)?.sellerOfferId;
+                if (sellerOfferId) {
+                    await this.connection.rawConnection.query(
+                        `UPDATE seller_offer SET stock = GREATEST(0, stock - $1), "updatedAt" = NOW()
+                         WHERE id = $2 AND "productVariantId" = $3`,
+                        [qty, Number(sellerOfferId), Number(line.productVariant.id)]
+                    );
+                } else {
+                    const assignedVendor = (line.customFields as any)?.assignedVendor;
+                    const vendorId = (line.customFields as any)?.assignedVendorId
+                        || (assignedVendor && typeof assignedVendor === 'object' ? assignedVendor.id : assignedVendor)
+                        || (line.customFields as any)?.customFieldsAssignedvendorid;
+                    if (vendorId) {
+                        await this.connection.rawConnection.query(
+                            `UPDATE seller_offer SET stock = GREATEST(0, stock - $1), "updatedAt" = NOW()
+                             WHERE "vendorId" = $2 AND "productVariantId" = $3 AND status = 'approved'`,
+                            [qty, Number(vendorId), Number(line.productVariant.id)]
+                        );
+                    }
+                }
+            }
+        } catch (stockErr) {
+            console.error(`[AhizanOrderSellerStrategy] Error decrementing SellerOffer stock for order ${aggregateOrder.id}:`, stockErr);
+        }
+
         for (const sellerOrder of sellerOrders) {
             try {
                 await this.vendorService.calculateAndSaveOrderCommission(ctx, sellerOrder.id.toString());

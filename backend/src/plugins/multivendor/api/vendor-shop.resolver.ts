@@ -1710,6 +1710,8 @@ export class VendorShopResolver {
                     deliveryTimeValue,
                     deliveryTimeUnit,
                     condition,
+                    onPromotion: originalInput.customFields?.onPromotion,
+                    promotionalPrice: originalInput.customFields?.promotionalPrice,
                     featuredAssetId: originalInput.featuredAssetId,
                 });
             }
@@ -1822,8 +1824,16 @@ export class VendorShopResolver {
                     if (v.stock !== undefined) await this.validateMinimumStock(ctx, v.stock);
                     if (v.onPromotion && v.promotionalPrice !== undefined) await this.validateMinimumPrice(ctx, v.promotionalPrice);
                 }
+                const allowedVariantRows = await this.connection.rawConnection.query(
+                    `SELECT id FROM product_variant WHERE "productId" = $1 AND "deletedAt" IS NULL`,
+                    [Number(id)]
+                );
+                const allowedVariantIds = new Set(allowedVariantRows.map((r: any) => String(r.id)));
                 for (const v of variants) {
                     if (v.id) {
+                        if (!allowedVariantIds.has(String(v.id))) {
+                            throw new Error(`La déclinaison #${v.id} n'appartient pas au produit #${id}.`);
+                        }
                         await this.sellerOfferService.createOrUpdateOffer(ctx, vendor, v.id, {
                             price: v.price,
                             stock: v.stock,

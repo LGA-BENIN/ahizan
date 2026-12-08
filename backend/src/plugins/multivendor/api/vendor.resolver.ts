@@ -2149,8 +2149,8 @@ export class VendorAdminResolver {
                     if (isSellerCurrent && primaryVariant) {
                         // Update primary variant
                         await this.connection.rawConnection.query(
-                            `UPDATE product_variant SET sku = COALESCE($1, sku), enabled = true, "updatedAt" = NOW() WHERE id = $2`,
-                            [sku, primaryVariant.id]
+                            `UPDATE product_variant SET sku = COALESCE($1, sku), enabled = true, "customFieldsOfferstatus" = CASE WHEN $3 THEN 'APPROVED' ELSE "customFieldsOfferstatus" END, "updatedAt" = NOW() WHERE id = $2`,
+                            [sku, primaryVariant.id, isOfferApproved]
                         );
 
                         if (price && price > 0) {
@@ -2276,8 +2276,8 @@ export class VendorAdminResolver {
                             // Create new official sister variant
                             const insertedVar = await this.connection.rawConnection.query(
                                 `INSERT INTO product_variant ("productId", sku, enabled, "taxCategoryId", "customFieldsOfferstatus", "trackInventory", "createdAt", "updatedAt")
-                                 VALUES ($1, $2, true, $3, 'PENDING', 'INHERIT', NOW(), NOW()) RETURNING id`,
-                                [id, sku, taxCatId]
+                                 VALUES ($1, $2, true, $3, $4, 'INHERIT', NOW(), NOW()) RETURNING id`,
+                                [id, sku, taxCatId, isOfferApproved ? 'APPROVED' : 'PENDING']
                             );
                             sisterVariantId = insertedVar[0].id.toString();
 

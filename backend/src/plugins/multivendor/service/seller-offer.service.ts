@@ -495,8 +495,8 @@ export class SellerOfferService {
                         NULL,
                         COALESCE(pva.preview, pa.preview, ''),
                         NULL,
-                        true,
-                        true,
+                        (CASE WHEN EXISTS (SELECT 1 FROM seller_offer so_any WHERE so_any."productVariantId" = pv.id) THEN EXISTS (SELECT 1 FROM seller_offer so_st WHERE so_st."productVariantId" = pv.id AND so_st.status = 'approved' AND so_st.stock > 0) ELSE true END),
+                        (CASE WHEN EXISTS (SELECT 1 FROM seller_offer so_any2 INNER JOIN product_variant pv_any2 ON pv_any2.id = so_any2."productVariantId" WHERE pv_any2."productId" = p.id AND pv_any2."deletedAt" IS NULL) THEN EXISTS (SELECT 1 FROM seller_offer so_pst INNER JOIN product_variant pv_pst ON pv_pst.id = so_pst."productVariantId" WHERE pv_pst."productId" = p.id AND pv_pst."deletedAt" IS NULL AND so_pst.status = 'approved' AND so_pst.stock > 0) ELSE true END),
                         pv.id,
                         1,
                         p.id,
@@ -513,6 +513,8 @@ export class SellerOfferService {
                     WHERE pv.id = $1::integer
                     ON CONFLICT ("channelId", "languageCode", "productVariantId") DO UPDATE
                     SET "enabled" = EXCLUDED."enabled",
+                        "inStock" = EXCLUDED."inStock",
+                        "productInStock" = EXCLUDED."productInStock",
                         "collectionIds" = EXCLUDED."collectionIds",
                         "collectionSlugs" = EXCLUDED."collectionSlugs",
                         "productName" = EXCLUDED."productName",

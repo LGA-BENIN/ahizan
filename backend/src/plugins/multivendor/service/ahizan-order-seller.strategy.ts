@@ -82,6 +82,7 @@ export class AhizanOrderSellerStrategy implements OrderSellerStrategy {
             if (
                 offer?.vendor &&
                 offer.status === 'approved' &&
+                Number(offer.stock) > 0 &&
                 (!variantId || (offer.productVariant && idsAreEqual(offer.productVariant.id, variantId)))
             ) {
                 vendorId = offer.vendor.id;
@@ -90,8 +91,10 @@ export class AhizanOrderSellerStrategy implements OrderSellerStrategy {
 
         if (!vendorId && variantId) {
             try {
-                // Find best offer using sellerOfferService
-                const offers = await this.sellerOfferService.getOffersForVariant(ctx, variantId);
+                // Find best offer using sellerOfferService (prefer in-stock offers)
+                const allOffers = await this.sellerOfferService.getOffersForVariant(ctx, variantId);
+                const inStockOffers = (allOffers || []).filter(o => Number(o.stock) > 0);
+                const offers = inStockOffers.length > 0 ? inStockOffers : allOffers;
                 if (offers && offers.length > 0) {
                     // Apply selection algorithm: Lowest price first, then highest rating
                     const sortedOffers = offers.sort((a, b) => {

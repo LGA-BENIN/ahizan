@@ -96,7 +96,7 @@ export default function ProductListTable({ initialProducts, collectionTree }: Pr
             } else if (filterStatus === 'pending') {
                 matchesStatus = approvalStatus === 'pending' || approvalStatus === 'correction_requested';
             } else if (filterStatus === 'outofstock') {
-                matchesStatus = !product.variants || product.variants.length === 0 || product.variants.every((v: any) => v && v.stockLevel === 'OUT_OF_STOCK');
+                matchesStatus = !product.variants || product.variants.length === 0 || product.variants.every((v: any) => v && (v.stockLevel === 'OUT_OF_STOCK' || (typeof v.stockOnHand === 'number' && v.stockOnHand <= 0)));
             }
 
             // 4. Price range filters
@@ -134,7 +134,7 @@ export default function ProductListTable({ initialProducts, collectionTree }: Pr
             };
         }
 
-        const isOutOfStock = variants.every((v: any) => v && v.stockLevel === 'OUT_OF_STOCK');
+        const isOutOfStock = variants.every((v: any) => v && (v.stockLevel === 'OUT_OF_STOCK' || (typeof v.stockOnHand === 'number' && v.stockOnHand <= 0)));
         const isLowStock = variants.some((v: any) => v && v.stockLevel === 'LOW_STOCK');
 
         if (isOutOfStock) {

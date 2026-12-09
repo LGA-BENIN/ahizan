@@ -643,8 +643,18 @@ export class VendorShopResolver {
                 const offerInput = input.offers[i];
 
                 // Validate minimum price & stock for this offer
+                // Allow stock = 0 if updating an existing offer of this vendor on this variant
+                const targetVarIdForStock = (offerInput as any).variantId || (offerInput as any).productVariantId;
+                let hasExistingOfferForVariant = false;
+                if (targetVarIdForStock) {
+                    const exOfferRows = await this.connection.rawConnection.query(
+                        `SELECT 1 FROM seller_offer WHERE "vendorId" = $1 AND "productVariantId" = $2 LIMIT 1`,
+                        [Number(vendor.id), Number(targetVarIdForStock)]
+                    );
+                    hasExistingOfferForVariant = exOfferRows.length > 0;
+                }
                 await this.validateMinimumPrice(ctx, offerInput.price);
-                await this.validateMinimumStock(ctx, offerInput.stock);
+                await this.validateMinimumStock(ctx, offerInput.stock, hasExistingOfferForVariant);
                 if (offerInput.onPromotion && offerInput.promotionalPrice !== undefined) {
                     await this.validateMinimumPrice(ctx, offerInput.promotionalPrice);
                 }
@@ -975,7 +985,7 @@ export class VendorShopResolver {
                 await this.validateMinimumPrice(ctx, off.price);
             }
             if (off.stock !== undefined) {
-                await this.validateMinimumStock(ctx, off.stock);
+                await this.validateMinimumStock(ctx, off.stock, true);
             }
             if (off.onPromotion && off.promotionalPrice !== undefined) {
                 await this.validateMinimumPrice(ctx, off.promotionalPrice);
@@ -1821,7 +1831,7 @@ export class VendorShopResolver {
             if (variants && Array.isArray(variants)) {
                 for (const v of variants) {
                     if (v.price !== undefined) await this.validateMinimumPrice(ctx, v.price);
-                    if (v.stock !== undefined) await this.validateMinimumStock(ctx, v.stock);
+                    if (v.stock !== undefined) await this.validateMinimumStock(ctx, v.stock, true);
                     if (v.onPromotion && v.promotionalPrice !== undefined) await this.validateMinimumPrice(ctx, v.promotionalPrice);
                 }
                 const allowedVariantRows = await this.connection.rawConnection.query(
@@ -1859,7 +1869,7 @@ export class VendorShopResolver {
                     await this.validateMinimumPrice(ctx, v.price);
                 }
                 if (v.stock !== undefined) {
-                    await this.validateMinimumStock(ctx, v.stock);
+                    await this.validateMinimumStock(ctx, v.stock, true);
                 }
                 if (v.onPromotion && v.promotionalPrice !== undefined) {
                     await this.validateMinimumPrice(ctx, v.promotionalPrice);
@@ -2343,7 +2353,7 @@ export class VendorShopResolver {
             await this.validateMinimumPrice(ctx, input.price);
         }
         if (input.stock !== undefined) {
-            await this.validateMinimumStock(ctx, input.stock);
+            await this.validateMinimumStock(ctx, input.stock, true);
         }
         if ((input as any).onPromotion && (input as any).promotionalPrice !== undefined) {
             await this.validateMinimumPrice(ctx, (input as any).promotionalPrice);
@@ -2529,13 +2539,19 @@ export class VendorShopResolver {
     }
 
     /**
-     * Enforce minimum marketplace stock on a stock value
+     * Enforce minimum marketplace stock on a stock value.
+     * When allowOutOfStock is true (on updates), stock === 0 is permitted to mark an item out of stock.
      */
-    private async validateMinimumStock(ctx: RequestContext, stock?: number): Promise<void> {
+    private async validateMinimumStock(ctx: RequestContext, stock?: number, allowOutOfStock = false): Promise<void> {
         const globalSettings = await this.globalSettingsService.getSettings(ctx);
         const minStock = (globalSettings.customFields as any)?.minimumMarketplaceStock ?? 1;
-        if (stock !== undefined && stock !== null && stock < minStock) {
-            throw new Error(`Le stock du produit (${stock}) doit être au minimum de ${minStock} unité(s).`);
+        if (stock !== undefined && stock !== null) {
+            if (allowOutOfStock && Number(stock) === 0) {
+                return;
+            }
+            if (stock < minStock) {
+                throw new Error(`Le stock du produit (${stock}) doit être au minimum de ${minStock} unité(s) (ou 0 pour rupture de stock).`);
+            }
         }
     }
 

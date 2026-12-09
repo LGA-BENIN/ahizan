@@ -438,8 +438,8 @@ export default function EditProductForm({ product, collectionTree, marketplaceSe
                 setIsSubmitting(false);
                 return;
             }
-            if (off.stock === undefined || off.stock === null || off.stock < minStock) {
-                toast.error(`Le stock de la déclinaison "${off.name}" doit être d'au moins ${minStock}.`);
+            if (off.stock === undefined || off.stock === null || (off.stock !== 0 && off.stock < minStock)) {
+                toast.error(`Le stock de la déclinaison "${off.name}" doit être d'au moins ${minStock} (ou marqué en rupture).`);
                 setIsSubmitting(false);
                 return;
             }
@@ -1011,18 +1011,34 @@ export default function EditProductForm({ product, collectionTree, marketplaceSe
 
                                 {/* Stock */}
                                 <div className="space-y-1.5">
-                                    <Label className="text-xs font-bold text-foreground flex items-center gap-1">
-                                        <Package className="w-3.5 h-3.5 text-primary" />
-                                        Stock disponible * <span className="text-[10px] text-muted-foreground font-normal">(min: {minStock})</span>
-                                    </Label>
+                                    <div className="flex items-center justify-between gap-2">
+                                        <Label className="text-xs font-bold text-foreground flex items-center gap-1">
+                                            <Package className="w-3.5 h-3.5 text-primary" />
+                                            Stock * <span className="text-[10px] text-muted-foreground font-normal">(min: {minStock})</span>
+                                        </Label>
+                                        <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                                            <input
+                                                type="checkbox"
+                                                checked={Number(variant.stock) === 0}
+                                                onChange={(e) => {
+                                                    handleVariantChange(variant.id, 'stock', e.target.checked ? 0 : minStock);
+                                                }}
+                                                className="h-3.5 w-3.5 rounded border-border accent-red-600 cursor-pointer"
+                                            />
+                                            <span className={`text-[10px] font-bold ${Number(variant.stock) === 0 ? 'text-red-600' : 'text-muted-foreground'}`}>
+                                                En rupture
+                                            </span>
+                                        </label>
+                                    </div>
                                     <Input
                                         type="number"
-                                        min={minStock}
+                                        min={Number(variant.stock) === 0 ? 0 : minStock}
                                         required
+                                        disabled={Number(variant.stock) === 0}
                                         value={variant.stock !== undefined ? variant.stock : ''}
                                         onChange={(e) => handleVariantChange(variant.id, 'stock', Math.max(0, parseInt(e.target.value) || 0))}
-                                        placeholder={`Min. ${minStock}`}
-                                        className="h-9 text-xs font-bold rounded-xl"
+                                        placeholder={Number(variant.stock) === 0 ? 'Rupture (0)' : `Min. ${minStock}`}
+                                        className={`h-9 text-xs font-bold rounded-xl ${Number(variant.stock) === 0 ? 'bg-red-50/60 text-red-600 border-red-200 dark:bg-red-950/20 dark:border-red-900/40' : ''}`}
                                     />
                                 </div>
 

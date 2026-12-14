@@ -12,7 +12,9 @@
     "sourceMap": false,
     "skipLibCheck": true,
     "outDir": "./dist",
-    "baseUrl": "./"
+    "rootDir": "./src",
+    "baseUrl": "./",
+    "ignoreDeprecations": "5.0"
   },
   "include": ["src/**/*.ts"],
   "exclude": [
@@ -22,7 +24,11 @@
     "admin-ui",
     "src/plugins/**/dashboard/*",
     "src/gql/*",
-    "vite.*.*ts"
+    "vite.*.*ts",
+    "src/debug-*.ts",
+    "src/test-*.ts",
+    "src/run-migration-fix.ts",
+    "src/plugins/**/scripts/*"
   ],
   "ts-node": {
     "files": true

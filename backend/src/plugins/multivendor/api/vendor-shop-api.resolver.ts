@@ -15,6 +15,15 @@ export class VendorShopApiResolver {
     ) { }
 
     /**
+     * Get public platform statistics (visitors, orders, vendors, products)
+     */
+    @Query()
+    @Allow(Permission.Public)
+    async publicPlatformStats(@Ctx() ctx: RequestContext): Promise<any> {
+        return this.vendorService.getPublicStats(ctx);
+    }
+
+    /**
      * Get the vendor profile for the authenticated user
      */
     @Query()
@@ -45,6 +54,49 @@ export class VendorShopApiResolver {
         return this.vendorService.findOrdersForVendor(ctx, vendor.id.toString(), options);
     }
 
+    @Query()
+    @Allow(Permission.Authenticated)
+    async myVendorOrder(
+        @Ctx() ctx: RequestContext,
+        @Args('id') id: string
+    ): Promise<any> {
+        const vendor = await this.myVendorProfile(ctx);
+        if (!vendor) {
+            throw new Error('No vendor profile found for this user');
+        }
+
+        return this.vendorService.findOrderForVendor(ctx, vendor.id.toString(), id);
+    }
+
+    @Query()
+    @Allow(Permission.Authenticated)
+    async myVendorWalletStats(
+        @Ctx() ctx: RequestContext
+    ): Promise<any> {
+        const vendor = await this.myVendorProfile(ctx);
+        if (!vendor) {
+            throw new Error('No vendor profile found for this user');
+        }
+
+        return this.vendorService.getVendorWalletStats(ctx, vendor.id.toString());
+    }
+
+    @Mutation()
+    @Allow(Permission.Authenticated)
+    async fulfillMyVendorOrder(
+        @Ctx() ctx: RequestContext,
+        @Args('orderId') orderId: string,
+        @Args('trackingCode') trackingCode?: string,
+        @Args('carrier') carrier?: string
+    ): Promise<any> {
+        const vendor = await this.myVendorProfile(ctx);
+        if (!vendor) {
+            throw new Error('No vendor profile found for this user');
+        }
+
+        return this.vendorService.fulfillOrderForVendor(ctx, vendor.id.toString(), orderId, trackingCode, carrier);
+    }
+
     /**
      * Update the authenticated vendor's profile (Re-submission or simple update)
      */
@@ -71,7 +123,14 @@ export class VendorShopApiResolver {
         @Ctx() ctx: RequestContext,
         @Args('input') input: any
     ): Promise<Vendor> {
-        return this.vendorService.create(ctx, input);
+        const userId = ctx.activeUserId;
+        if (userId) {
+            return this.vendorService.create(ctx, { ...input, userId: userId.toString() });
+        } else if (input.password) {
+            return this.vendorService.create(ctx, input);
+        } else {
+            throw new Error('Either authenticate or provide a password to create vendor account');
+        }
     }
 
     /**
@@ -102,5 +161,27 @@ export class VendorShopApiResolver {
 
         // Transition order state
         return this.orderService.transitionToState(ctx, orderId, status as any);
+    }
+
+    @Mutation()
+    @Allow(Permission.Authenticated)
+    async deleteMyVendorOrder(
+        @Ctx() ctx: RequestContext,
+        @Args('orderId') orderId: string
+    ): Promise<boolean> {
+        const vendor = await this.myVendorProfile(ctx);
+        if (!vendor) {
+            throw new Error('No vendor profile found for this user');
+        }
+        // Security: a vendor may only delete an order that belongs to him.
+        const order = await this.orderService.findOne(ctx, orderId, ['customFields.vendor']);
+        if (!order) {
+            throw new Error('Order not found');
+        }
+        const orderVendor = (order.customFields as any)?.vendor;
+        if (!orderVendor || String(orderVendor.id) !== String(vendor.id)) {
+            throw new Error('You do not have permission to delete this order');
+        }
+        return this.vendorService.deleteOrderAdmin(ctx, orderId);
     }
 }

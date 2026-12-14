@@ -1,4 +1,7 @@
 import { PluginCommonModule, VendurePlugin } from '@vendure/core';
+import { manageRegistrationFieldsPermission } from './page-inscription.permissions';
+
+export { manageRegistrationFieldsPermission };
 import { RegistrationField } from './entities/registration-field.entity';
 import { RegistrationResponse } from './entities/registration-response.entity';
 import { RegistrationFieldService } from './service/registration-field.service';
@@ -18,6 +21,16 @@ import { RegistrationFieldAdminResolver, RegistrationFieldShopResolver } from '.
         resolvers: [RegistrationFieldShopResolver],
     },
     dashboard: './dashboard',
+    compatibility: '^3.0.0',
+    configuration: config => {
+        if (!config.authOptions.customPermissions) {
+            config.authOptions.customPermissions = [];
+        }
+        if (!config.authOptions.customPermissions.some((p: any) => p.name === 'ManageRegistrationFields')) {
+            config.authOptions.customPermissions.push(manageRegistrationFieldsPermission);
+        }
+        return config;
+    },
 })
 export class PageInscriptionPlugin {
     constructor() {

@@ -11,6 +11,7 @@ const commonApiExtensions = gql`
     allowedMimeTypes: [String!]
     minLength: Int
     maxLength: Int
+    showDetectPositionButton: Boolean
   }
 
   type RegistrationField implements Node {
@@ -56,6 +57,7 @@ export const shopApiExtensions = gql`
     allowedMimeTypes: [String!]
     minLength: Int
     maxLength: Int
+    showDetectPositionButton: Boolean
   }
 
   input CreateRegistrationFieldInput {
@@ -92,9 +94,6 @@ export const shopApiExtensions = gql`
 
   extend type Mutation {
     submitRegistrationResponses(input: [SubmitRegistrationResponseInput!]!): Boolean!
-    createRegistrationField(input: CreateRegistrationFieldInput!): RegistrationField!
-    updateRegistrationField(input: UpdateRegistrationFieldInput!): RegistrationField!
-    deleteRegistrationField(id: ID!): DeletionResponse!
   }
 `;
 
@@ -111,6 +110,7 @@ export const adminApiExtensions = gql`
     allowedMimeTypes: [String!]
     minLength: Int
     maxLength: Int
+    showDetectPositionButton: Boolean
   }
 
   input CreateRegistrationFieldInput {

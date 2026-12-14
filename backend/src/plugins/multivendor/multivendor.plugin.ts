@@ -1,4 +1,4 @@
-import { PluginCommonModule, VendurePlugin, PermissionDefinition, SearchService, RequestContext, TransactionalConnection } from '@vendure/core';
+import { PluginCommonModule, VendurePlugin, PermissionDefinition, SearchService, RequestContext, TransactionalConnection, Logger } from '@vendure/core';
 import { OnApplicationBootstrap } from '@nestjs/common';
 import { Vendor } from './entities/vendor.entity';
 import { PlatformSettings } from './entities/platform-settings.entity';
@@ -504,9 +504,12 @@ ${shopApiExtensions}
     },
 })
 export class MultivendorPlugin implements OnApplicationBootstrap {
+    private isReleasingSettlements = false;
+
     constructor(
         private searchService: SearchService,
         private connection: TransactionalConnection,
+        private settlementService: SettlementService,
     ) {}
 
     /**
@@ -780,6 +783,18 @@ export class MultivendorPlugin implements OnApplicationBootstrap {
             try {
                 console.log('[MultivendorPlugin] Synchronizing search_index_item and collections on startup...');
 
+                // Replace btree index on search_index_item.description (8191-byte row limit) with GIN pg_trgm
+                try {
+                    await this.connection.rawConnection.query(`
+                        DROP INDEX IF EXISTS "IDX_9a5a6a556f75c4ac7bfdd03410";
+                        CREATE EXTENSION IF NOT EXISTS pg_trgm;
+                        CREATE INDEX IF NOT EXISTS idx_search_index_item_description_trgm
+                            ON search_index_item USING gin (description gin_trgm_ops);
+                    `);
+                } catch (idxErr) {
+                    Logger.warn(`Failed to replace search_index_item description index: ${idxErr instanceof Error ? idxErr.message : String(idxErr)}`, 'MultivendorPlugin');
+                }
+
                 // Ensure search index items have updated collectionIds, collectionSlugs, and enabled status
                 await this.connection.rawConnection.query(`
                     -- 1. Ensure all products and variants are assigned to Default Channel 1
@@ -954,7 +969,7 @@ export class MultivendorPlugin implements OnApplicationBootstrap {
                     try {
                         await MultivendorPlugin.runFullSearchSync(this.connection);
                     } catch (e) {
-                        // Silent — periodic sync errors should not crash the app
+                        Logger.warn(`Periodic search sync failed: ${e instanceof Error ? e.message : String(e)}`, 'MultivendorPlugin');
                     }
                 }, 300_000);
 
@@ -962,5 +977,23 @@ export class MultivendorPlugin implements OnApplicationBootstrap {
                 console.error('[MultivendorPlugin] Reindex failed:', err);
             }
         }, 5000);
+
+        const SETTLEMENT_RELEASE_INTERVAL_MS = 60 * 60 * 1000;
+        setInterval(async () => {
+            if (this.isReleasingSettlements) {
+                return;
+            }
+            this.isReleasingSettlements = true;
+            try {
+                await this.settlementService.releaseDueSettlements();
+            } catch (e) {
+                Logger.warn(
+                    `Periodic settlement release failed: ${e instanceof Error ? e.message : String(e)}`,
+                    'MultivendorPlugin'
+                );
+            } finally {
+                this.isReleasingSettlements = false;
+            }
+        }, SETTLEMENT_RELEASE_INTERVAL_MS);
     }
 }

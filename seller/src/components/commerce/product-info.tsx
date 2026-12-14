@@ -9,6 +9,7 @@ import { ShoppingCart, CheckCircle2, Store, MapPin } from 'lucide-react';
 import { addToCart } from '@/app/product/[slug]/actions';
 import { toast } from 'sonner';
 import { Price } from '@/components/commerce/price';
+import { sanitizeHtml } from '@/lib/sanitize-html';
 
 interface ProductInfoProps {
     product: {
@@ -169,7 +170,7 @@ export function ProductInfo({ product, searchParams }: ProductInfoProps) {
 
             {/* Product Description */}
             <div className="prose prose-sm max-w-none">
-                <div dangerouslySetInnerHTML={{ __html: product.description }} />
+                <div dangerouslySetInnerHTML={{ __html: sanitizeHtml(product.description) }} />
             </div>
 
             {/* Option Groups */}

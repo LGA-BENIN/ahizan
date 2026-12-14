@@ -37,7 +37,7 @@ interface ProductListTableProps {
 export default function ProductListTable({ initialProducts, collectionTree }: ProductListTableProps) {
     const [searchQuery, setSearchQuery] = useState('');
     const [filterCategory, setFilterCategory] = useState<string>('all');
-    const [filterStatus, setFilterStatus] = useState<'all' | 'published' | 'draft' | 'outofstock'>('all');
+    const [filterStatus, setFilterStatus] = useState<'all' | 'published' | 'draft' | 'pending' | 'outofstock'>('all');
     const [priceMin, setPriceMin] = useState<string>('');
     const [priceMax, setPriceMax] = useState<string>('');
 

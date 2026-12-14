@@ -4,7 +4,8 @@ import {
     RequestContext, 
     OrderLine, 
     Order, 
-    ProductVariant 
+    ProductVariant,
+    Logger,
 } from '@vendure/core';
 import { SellerOffer } from '../entities/seller-offer.entity';
 import { Vendor, VendorStatus } from '../entities/vendor.entity';
@@ -48,7 +49,7 @@ export class ReplacementEngineService {
         });
 
         if (!line) {
-            console.error(`[ReplacementEngine] OrderLine ${orderLineId} not found`);
+            Logger.error(`OrderLine ${orderLineId} not found`, 'ReplacementEngine');
             return { success: false, status: 'no_offers' };
         }
 
@@ -147,7 +148,7 @@ export class ReplacementEngineService {
                 await orderRepo.save(order);
             }
 
-            console.log(`[ReplacementEngine] ✅ Automatically reassigned OrderLine ${orderLineId} to Vendor ${newVendor.name} (${newVendor.id}). Price diff was ${best.priceDiffAbs} cents.`);
+            Logger.info(`Automatically reassigned OrderLine ${orderLineId} to Vendor ${newVendor.name} (${newVendor.id}). Price diff was ${best.priceDiffAbs} cents.`, 'ReplacementEngine');
             
             return { success: true, status: 'reassigned', newVendorId: newVendor.id.toString() };
         } else {
@@ -167,7 +168,7 @@ export class ReplacementEngineService {
                 await orderRepo.save(order);
             }
 
-            console.warn(`[ReplacementEngine] ⚠️ Automatic replacement on hold for OrderLine ${orderLineId}. Best alternative was too expensive (+${best.priceDiffAbs} cents).`);
+            Logger.warn(`Automatic replacement on hold for OrderLine ${orderLineId}. Best alternative was too expensive (+${best.priceDiffAbs} cents).`, 'ReplacementEngine');
             
             return { success: false, status: 'manual_required' };
         }

@@ -82,7 +82,7 @@ export async function OrderConfirmation({params}: PageProps<'/order-confirmation
                         <CardTitle>Order Summary</CardTitle>
                     </CardHeader>
                     <CardContent className="space-y-4">
-                        {order.lines.map((line) => (
+                        {order.lines.map((line: any) => (
                             <div key={line.id} className="flex gap-4 items-center">
                                 {line.productVariant.product.featuredAsset && (
                                     <div className="flex-shrink-0">

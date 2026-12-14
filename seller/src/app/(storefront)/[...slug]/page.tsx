@@ -34,9 +34,9 @@ export default async function DynamicCMSPage({ params }: PageProps) {
     return (
         <div className="min-h-screen">
             {page.sections
-                .filter(s => s.isActive)
-                .sort((a, b) => a.order - b.order)
-                .map(section => {
+                .filter((s: any) => s.isActive)
+                .sort((a: any, b: any) => a.order - b.order)
+                .map((section: any) => {
                     const SectionComponent = sectionRegistry[section.type];
                     if (!SectionComponent) {
                         console.warn(`Unknown section type: ${section.type}`);

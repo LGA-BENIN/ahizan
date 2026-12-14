@@ -864,9 +864,9 @@ export function AIProductAssistantModal({
                                 const allGroupNames = Array.from(new Set([...targetGroupNames, ...Object.keys(svEdits)]));
                                 return (
                                   <div key={sv.id} style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center' }}>
-                                    {(analysis?.sellerVariants || []).length > 1 && (
-                                      <span style={{ fontSize: '11px', color: '#64748b', fontWeight: 600 }}>#{sv.id}:</span>
-                                    )}
+                                    <span style={{ fontSize: '11px', color: '#0f172a', fontWeight: 700, background: '#dcfce7', padding: '2px 7px', borderRadius: '6px' }}>
+                                      {sv.name ? `${sv.name} • ` : `#${sv.id} • `}{Math.round(sv.price || 0).toLocaleString('fr-FR')} FCFA (Stock: {sv.stockOnHand ?? 0})
+                                    </span>
                                     {allGroupNames.length === 0 ? (
                                       <button
                                         type="button"
@@ -1249,9 +1249,14 @@ export function AIProductAssistantModal({
                                 </div>
                               )}
                               <div style={{ flex: 1, minWidth: '220px' }}>
-                                <div style={{ fontSize: '13px', fontWeight: 700, color: '#0f172a' }}>{v.name}</div>
+                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+                                  <div style={{ fontSize: '13px', fontWeight: 700, color: '#0f172a' }}>{v.name}</div>
+                                  <span style={{ fontSize: '12px', fontWeight: 800, color: '#166534', background: '#dcfce7', padding: '2px 8px', borderRadius: '6px' }}>
+                                    Prix offre : {Math.round(v.price || 0).toLocaleString('fr-FR')} FCFA
+                                  </span>
+                                </div>
                                 <div style={{ fontSize: '12px', color: '#475569', marginTop: '2px' }}>
-                                  Prix : <strong>{Math.round(v.price || 0).toLocaleString('fr-FR')} FCFA</strong> • Stock : <strong>{v.stockOnHand}</strong>
+                                  Stock : <strong>{v.stockOnHand}</strong>
                                   {v.sku ? ` • SKU : ${v.sku}` : ''}
                                 </div>
                                 {v.options && v.options.length > 0 && (

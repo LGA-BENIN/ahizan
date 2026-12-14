@@ -7,7 +7,9 @@ import {
     EntityHydrator,
     TransactionalConnection,
     Order,
+    Logger,
 } from '@vendure/core';
+import { SettlementService } from './settlement.service';
 
 /**
  * Custom OrderProcess for Vendure v3 Multi-Vendor Marketplace.
@@ -18,11 +20,13 @@ export class MultivendorOrderProcess implements OrderProcess<OrderState> {
     private orderService: OrderService;
     private entityHydrator: EntityHydrator;
     private connection: TransactionalConnection;
+    private settlementService: SettlementService;
 
     init(injector: Injector) {
         this.orderService = injector.get(OrderService);
         this.entityHydrator = injector.get(EntityHydrator);
         this.connection = injector.get(TransactionalConnection);
+        this.settlementService = injector.get(SettlementService);
     }
 
     async onTransitionEnd(
@@ -53,11 +57,11 @@ export class MultivendorOrderProcess implements OrderProcess<OrderState> {
                 );
                 if (allShippedOrDelivered && aggregateOrder.state !== 'Shipped' && aggregateOrder.state !== 'Delivered') {
                     await this.orderService.transitionToState(ctx, aggregateOrder.id, 'Shipped').catch(err => {
-                        console.log(`[MultivendorOrderProcess] Aggregate order transition to Shipped:`, err?.message || err);
+                        Logger.warn(`Aggregate order transition to Shipped failed: ${err?.message || err}`, 'MultivendorOrderProcess');
                     });
                 } else if (!allShippedOrDelivered && aggregateOrder.state !== 'PartiallyShipped' && aggregateOrder.state !== 'Shipped' && aggregateOrder.state !== 'Delivered') {
                     await this.orderService.transitionToState(ctx, aggregateOrder.id, 'PartiallyShipped').catch(err => {
-                        console.log(`[MultivendorOrderProcess] Aggregate order transition to PartiallyShipped:`, err?.message || err);
+                        Logger.warn(`Aggregate order transition to PartiallyShipped failed: ${err?.message || err}`, 'MultivendorOrderProcess');
                     });
                 }
             }
@@ -69,27 +73,66 @@ export class MultivendorOrderProcess implements OrderProcess<OrderState> {
                 );
                 if (allDelivered && aggregateOrder.state !== 'Delivered') {
                     await this.orderService.transitionToState(ctx, aggregateOrder.id, 'Delivered').catch(err => {
-                        console.log(`[MultivendorOrderProcess] Aggregate order transition to Delivered:`, err?.message || err);
+                        Logger.warn(`Aggregate order transition to Delivered failed: ${err?.message || err}`, 'MultivendorOrderProcess');
                     });
                 } else if (!allDelivered && aggregateOrder.state !== 'PartiallyDelivered' && aggregateOrder.state !== 'Delivered') {
                     await this.orderService.transitionToState(ctx, aggregateOrder.id, 'PartiallyDelivered').catch(err => {
-                        console.log(`[MultivendorOrderProcess] Aggregate order transition to PartiallyDelivered:`, err?.message || err);
+                        Logger.warn(`Aggregate order transition to PartiallyDelivered failed: ${err?.message || err}`, 'MultivendorOrderProcess');
                     });
                 }
             }
 
-            // 3. Cancelled synchronization: if all seller orders are Cancelled,
-            // transition aggregate order to Cancelled
-            if (toState === 'Cancelled') {
+            // 3. Cancelled synchronization: restore SellerOffer stock for this seller order,
+            // and if all seller orders are Cancelled, transition aggregate order to Cancelled
+            if (toState === 'Cancelled' && fromState !== 'Cancelled') {
+                await this.restoreSellerOfferStock(ctx, order);
+
                 const allCancelled = allSellerOrders.every(
                     so => so.id === order.id || so.state === 'Cancelled'
                 );
                 if (allCancelled && aggregateOrder.state !== 'Cancelled') {
                     await this.orderService.transitionToState(ctx, aggregateOrder.id, 'Cancelled').catch(err => {
-                        console.log(`[MultivendorOrderProcess] Aggregate order transition to Cancelled:`, err?.message || err);
+                        Logger.warn(`Aggregate order transition to Cancelled failed: ${err?.message || err}`, 'MultivendorOrderProcess');
                     });
                 }
             }
+        } else if (toState === 'Delivered') {
+            // Trigger settlement creation idempotently whenever an aggregate/standalone order reaches Delivered
+            try {
+                await this.settlementService.createSettlementsForDeliveredOrder(ctx, order);
+            } catch (err: any) {
+                Logger.error(
+                    `Failed to create settlements for delivered order #${order.code || order.id}: ${err?.message || err}`,
+                    'MultivendorOrderProcess',
+                    err?.stack
+                );
+            }
+        }
+    }
+
+    private async restoreSellerOfferStock(ctx: any, order: Order): Promise<void> {
+        try {
+            await this.entityHydrator.hydrate(ctx, order, {
+                relations: ['lines', 'lines.productVariant'],
+            });
+            for (const line of order.lines || []) {
+                const qty = Number(line.quantity || 0);
+                const sellerOfferId = (line.customFields as any)?.sellerOfferId;
+                if (qty <= 0 || !sellerOfferId || !line.productVariant?.id) {
+                    continue;
+                }
+                await this.connection.rawConnection.query(
+                    `UPDATE seller_offer SET stock = stock + $1, "updatedAt" = NOW()
+                     WHERE id = $2 AND "productVariantId" = $3`,
+                    [qty, Number(sellerOfferId), Number(line.productVariant.id)]
+                );
+            }
+        } catch (err: any) {
+            Logger.error(
+                `Failed to restore SellerOffer stock for cancelled order #${order.code || order.id}: ${err?.message || err}`,
+                'MultivendorOrderProcess',
+                err?.stack
+            );
         }
     }
 }

@@ -61,8 +61,8 @@ const UPDATE_REGISTRATION_FIELD = gql`
 
 export async function getRegistrationFields() {
     console.log('Fetching registration fields from admin API...');
-    const { registrationFieldsAdmin } = await query(GET_REGISTRATION_FIELDS_ADMIN);
-    return registrationFieldsAdmin;
+    const { data } = await query(GET_REGISTRATION_FIELDS_ADMIN);
+    return data.registrationFieldsAdmin;
 }
 
 export async function createFieldAction(formData: FormData) {
@@ -76,7 +76,7 @@ export async function createFieldAction(formData: FormData) {
     const order = parseInt(formData.get('order') as string) || 0;
 
     // Handle options for select type
-    let options = [];
+    let options: Array<{ value: string; label: string }> = [];
     if (type === 'select') {
         const optionsString = formData.get('options') as string;
         if (optionsString) {

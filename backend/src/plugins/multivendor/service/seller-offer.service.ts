@@ -5,7 +5,8 @@ import {
     ProductVariant, 
     ProductVariantService,
     StockLocationService,
-    ChannelService
+    ChannelService,
+    Logger,
 } from '@vendure/core';
 import { SellerOffer, DeliveryTimeUnit, ProductCondition } from '../entities/seller-offer.entity';
 import { Vendor } from '../entities/vendor.entity';
@@ -127,7 +128,7 @@ export class SellerOfferService {
                     }
                 }
             } catch (err) {
-                // Ignore fallback coordinate error
+                Logger.warn(`Fallback coordinate lookup failed: ${err instanceof Error ? err.message : String(err)}`, 'SellerOfferService');
             }
         }
 
@@ -209,7 +210,7 @@ export class SellerOfferService {
                     }
                 }
             } catch (e) {
-                console.warn('[getOffersForVariants] Fallback vendor resolution failed:', e);
+                Logger.warn(`Fallback vendor resolution failed: ${e instanceof Error ? e.message : String(e)}`, 'SellerOfferService');
             }
         }
 
@@ -309,7 +310,9 @@ export class SellerOfferService {
                 const st = parentRes[0].customFieldsApprovalstatus;
                 parentIsOfficialOrApproved = st === 'approved' || (parentRes[0].customFieldsVendorid == null && !['draft', 'pending', 'rejected', 'suspended'].includes(st));
             }
-        } catch (_) {}
+        } catch (err) {
+            Logger.warn(`Failed to read parent product approval state for variant ${variantId}: ${err instanceof Error ? err.message : String(err)}`, 'SellerOfferService');
+        }
 
         if (!offer) {
             const defaultStatus = parentIsOfficialOrApproved ? 'approved' : 'pending';
@@ -423,7 +426,9 @@ export class SellerOfferService {
                     ) WHERE "variantId" = $1`,
                     [numVariantId, savedOffer.price]
                 );
-            } catch (pErr) {}
+            } catch (pErr) {
+                Logger.warn(`Failed to update product_variant_price for variant ${numVariantId}: ${pErr instanceof Error ? pErr.message : String(pErr)}`, 'SellerOfferService');
+            }
 
             if (savedOffer.featuredAssetId) {
                 try {
@@ -435,7 +440,9 @@ export class SellerOfferService {
                             [numAssetId, numVariantId]
                         );
                     }
-                } catch (e) {}
+                } catch (e) {
+                    Logger.warn(`Failed to update featuredAssetId for variant ${numVariantId}: ${e instanceof Error ? e.message : String(e)}`, 'SellerOfferService');
+                }
             }
 
             // Sync search_index_item real-time for this variant
@@ -457,7 +464,7 @@ export class SellerOfferService {
                     )
                     AND cpv."productVariantId" != $1::integer
                     ON CONFLICT DO NOTHING
-                `, [numVariantId]).catch((err: any) => console.error('[SellerOfferService] step 1 error:', err));
+                `, [numVariantId]).catch((err: any) => Logger.error(`step 1 error: ${err?.message || err}`, 'SellerOfferService', err?.stack));
 
                 // 2. Full UPSERT into search_index_item for Default Channel 1
                 await pvRepo.query(`
@@ -524,9 +531,9 @@ export class SellerOfferService {
                         "productVariantPreview" = EXCLUDED."productVariantPreview",
                         "price" = EXCLUDED."price",
                         "priceWithTax" = EXCLUDED."priceWithTax";
-                `, [numVariantId]).catch((err: any) => console.error('[SellerOfferService] step 2 error:', err));
-            } catch (err) {
-                console.error('[SellerOfferService] step 1-2 block error:', err);
+                `, [numVariantId]).catch((err: any) => Logger.error(`step 2 error: ${err?.message || err}`, 'SellerOfferService', err?.stack));
+            } catch (err: any) {
+                Logger.error(`step 1-2 block error: ${err?.message || err}`, 'SellerOfferService', err?.stack);
             }
 
             // If offer is pending, touch product updatedAt and reset approval status
@@ -535,15 +542,15 @@ export class SellerOfferService {
                     await pvRepo.query(
                         `UPDATE product SET "updatedAt" = NOW() WHERE id = (SELECT "productId" FROM product_variant WHERE id = $1::integer)`,
                         [numVariantId]
-                    ).catch((err: any) => console.error('[SellerOfferService] touch updatedAt error:', err));
+                    ).catch((err: any) => Logger.error(`touch updatedAt error: ${err?.message || err}`, 'SellerOfferService', err?.stack));
                     await pvRepo.query(
                         `UPDATE product SET "customFieldsRejectionreason" = NULL, "customFieldsApprovalstatus" = 'pending' 
                          WHERE id = (SELECT "productId" FROM product_variant WHERE id = $1::integer)
                          AND ("customFieldsApprovalstatus" = 'rejected' OR "customFieldsApprovalstatus" = 'correction_requested' OR "customFieldsApprovalstatus" = 'needs_information')`,
                         [numVariantId]
-                    ).catch((err: any) => console.error('[SellerOfferService] reset approvalstatus error:', err));
+                    ).catch((err: any) => Logger.error(`reset approvalstatus error: ${err?.message || err}`, 'SellerOfferService', err?.stack));
                 } catch (e: any) {
-                    console.error('[SellerOfferService] touch product error:', e);
+                    Logger.error(`touch product error: ${e?.message || e}`, 'SellerOfferService', e?.stack);
                 }
             }
         }
@@ -569,11 +576,11 @@ export class SellerOfferService {
                     VALUES ($1::integer, $2::integer, $3, 0)
                     ON CONFLICT ("productVariantId", "stockLocationId")
                     DO UPDATE SET "stockOnHand" = EXCLUDED."stockOnHand"
-                `, [numVariantId, Number(vendorStockLocation.id), input.stock || 0]).catch((err: any) => console.error('[SellerOfferService] stock insert error:', err));
-                console.log(`[SellerOfferService] Synced stock of ${input.stock} for variant ${variantId} in location ${vendorStockLocation.name}`);
+                `, [numVariantId, Number(vendorStockLocation.id), input.stock || 0]).catch((err: any) => Logger.error(`stock insert error: ${err?.message || err}`, 'SellerOfferService', err?.stack));
+                Logger.debug(`Synced stock of ${input.stock} for variant ${variantId} in location ${vendorStockLocation.name}`, 'SellerOfferService');
             }
         } catch (stockErr: any) {
-            console.error('[SellerOfferService] Failed to sync stock level with Vendure StockLocation:', stockErr.message);
+            Logger.error(`Failed to sync stock level with Vendure StockLocation: ${stockErr?.message || stockErr}`, 'SellerOfferService', stockErr?.stack);
         }
 
         this.offersCache.clear();
@@ -604,7 +611,7 @@ export class SellerOfferService {
                 ).catch(() => null);
             }
         } catch (err: any) {
-            console.error('[SellerOfferService] disableVariantsWithoutOffers failed:', err?.message || err);
+            Logger.error(`disableVariantsWithoutOffers failed: ${err?.message || err}`, 'SellerOfferService', err?.stack);
         }
         this.offersCache.clear();
     }
@@ -656,7 +663,7 @@ export class SellerOfferService {
                 ]);
             }
         } catch (err: any) {
-            console.error('[SellerOfferService] Failed to clear stock level on delete:', err.message);
+            Logger.error(`Failed to clear stock level on delete: ${err?.message || err}`, 'SellerOfferService', err?.stack);
         }
 
         this.offersCache.clear();

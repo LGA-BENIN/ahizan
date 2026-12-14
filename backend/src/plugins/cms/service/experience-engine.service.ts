@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { ID } from '@vendure/core';
+import { ID, Logger } from '@vendure/core';
 
 export interface ExperienceContext {
     geoZoneCode?: string;
@@ -45,7 +45,7 @@ export class ExperienceEngineService {
 
             return true;
         } catch (err) {
-            console.error('[ExperienceEngineService] Error parsing rulesJson:', err);
+            Logger.error(`Error parsing rulesJson: ${err instanceof Error ? err.message : String(err)}`, 'ExperienceEngineService', err instanceof Error ? err.stack : undefined);
             return true;
         }
     }

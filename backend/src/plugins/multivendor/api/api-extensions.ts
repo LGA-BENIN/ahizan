@@ -36,6 +36,7 @@ export const commonApiExtensions = `
         rccmFile: Asset
         ifuNumber: String
         ifuFile: Asset
+        taxRegime: String
         idCardNumber: String
         idCardFile: Asset
 
@@ -204,6 +205,7 @@ export const commonApiExtensions = `
         rccmFile: Upload
         ifuNumber: String
         ifuFile: Upload
+        taxRegime: String
         idCardNumber: String
         idCardFile: Upload
         website: String
@@ -254,6 +256,7 @@ export const commonApiExtensions = `
         rccmFile: Upload
         ifuNumber: String
         ifuFile: Upload
+        taxRegime: String
         idCardNumber: String
         idCardFile: Upload
         website: String
@@ -298,6 +301,7 @@ export const commonApiExtensions = `
         email: StringOperators
         phoneNumber: StringOperators
         type: StringOperators
+        taxRegime: StringOperators
         createdAt: DateOperators
         rating: NumberOperators
         commissionRate: NumberOperators
@@ -736,7 +740,7 @@ export const shopApiExtensions = `
         publicPlatformStats: PlatformPublicStats!
         marketplaceSettings: MarketplaceSettings!
         vendor(id: ID!): Vendor
-        vendors(options: VendorListOptions, latitude: Float, longitude: Float, marketId: ID, locationId: ID, radiusKm: Float): VendorList!
+        vendors(options: VendorListOptions, latitude: Float, longitude: Float, marketId: ID, locationId: ID, radiusKm: Float, search: String): VendorList!
         myVendorProfile: Vendor
         myVendorOrders(options: OrderListOptions): OrderList!
         myVendorOrder(id: ID!): Order
@@ -844,12 +848,35 @@ export const shopApiExtensions = `
 
 
 export const adminApiExtensions = `
+    input AdminMarketplaceProductsFilterInput {
+        tab: String
+        search: String
+        vendorId: String
+        collectionId: String
+        status: String
+        promotion: String
+        sortBy: String
+        take: Int
+        skip: Int
+    }
+
+    type AdminMarketplaceProductCounts {
+        totalProducts: Int!
+        officialCount: Int!
+        vendorProposalCount: Int!
+        pendingProducts: Int!
+        unvalidatedVariantsCount: Int!
+        approvedProducts: Int!
+    }
+
     extend type Query {
         publicPlatformStats: PlatformPublicStats!
         marketplaceSettings: MarketplaceSettings!
-        vendors(options: VendorListOptions, latitude: Float, longitude: Float, marketId: ID, locationId: ID): VendorList!
+        vendors(options: VendorListOptions, latitude: Float, longitude: Float, marketId: ID, locationId: ID, search: String): VendorList!
         vendor(id: ID!): Vendor
         adminVendorProducts(options: ProductListOptions): ProductList!
+        adminMarketplaceProducts(filter: AdminMarketplaceProductsFilterInput): ProductList!
+        adminMarketplaceProductCounts: AdminMarketplaceProductCounts!
         searchPlatformCustomers(term: String): [Customer!]!
         myVendorProfile: Vendor
         myVendorProducts(options: ProductListOptions): ProductList!

@@ -102,8 +102,8 @@ export interface MarketplaceProduct {
 
 // --- GraphQL Queries & Mutations ---
 const GET_MARKETPLACE_PRODUCTS = `
-    query GetMarketplaceProducts($options: ProductListOptions) {
-        products(options: $options) {
+    query GetMarketplaceProducts($filter: AdminMarketplaceProductsFilterInput) {
+        adminMarketplaceProducts(filter: $filter) {
             items {
                 id
                 createdAt
@@ -1178,6 +1178,13 @@ export function ProductListComponent() {
 
     // Search, Filters & Sorting
     const [searchTerm, setSearchTerm] = useState('');
+    const [debouncedSearchTerm, setDebouncedSearchTerm] = useState('');
+    useEffect(() => {
+        const timer = setTimeout(() => {
+            setDebouncedSearchTerm(searchTerm);
+        }, 350);
+        return () => clearTimeout(timer);
+    }, [searchTerm]);
     const [selectedCategory, setSelectedCategory] = useState('all');
     const [selectedVendor, setSelectedVendor] = useState('all');
     const [selectedStatus, setSelectedStatus] = useState('all');
@@ -1185,7 +1192,6 @@ export function ProductListComponent() {
     const [sortBy, setSortBy] = useState<'created_desc' | 'created_asc' | 'name_asc' | 'name_desc' | 'price_asc' | 'price_desc' | 'promo_first' | 'variants_desc'>('created_desc');
     const [currentPage, setCurrentPage] = useState(1);
     const [itemsPerPage, setItemsPerPage] = useState(25);
-    const [loadLimit, setLoadLimit] = useState<number>(100);
     const [expandedProductId, setExpandedProductId] = useState<string | null>(null);
     const [isAiAssistantOpen, setIsAiAssistantOpen] = useState(false);
     const [aiAssistantProductId, setAiAssistantProductId] = useState<string | null>(null);
@@ -1334,11 +1340,53 @@ export function ProductListComponent() {
         }
     };
 
-    // Fetch Products
+    // Fetch Products (server-side filtered & paginated)
     const { data: productsData, isLoading: isLoadingProducts, error: productsError } = useQuery({
-        queryKey: ['marketplaceProducts', loadLimit],
-        queryFn: () => fetchGraphQL(GET_MARKETPLACE_PRODUCTS, { options: { take: loadLimit, sort: { updatedAt: 'DESC' } } }),
+        queryKey: [
+            'marketplaceProducts',
+            activeTab,
+            debouncedSearchTerm,
+            selectedVendor,
+            selectedCategory,
+            selectedStatus,
+            selectedPromotion,
+            sortBy,
+            itemsPerPage,
+            currentPage,
+        ],
+        queryFn: () =>
+            fetchGraphQL(GET_MARKETPLACE_PRODUCTS, {
+                filter: {
+                    tab: activeTab,
+                    search: debouncedSearchTerm.trim() || undefined,
+                    vendorId: selectedVendor !== 'all' ? selectedVendor : undefined,
+                    collectionId: selectedCategory !== 'all' ? selectedCategory : undefined,
+                    status: selectedStatus !== 'all' ? selectedStatus : undefined,
+                    promotion: selectedPromotion !== 'all' ? selectedPromotion : undefined,
+                    sortBy,
+                    take: itemsPerPage,
+                    skip: (currentPage - 1) * itemsPerPage,
+                },
+            }),
         staleTime: 15_000,
+    });
+
+    const { data: countsData } = useQuery({
+        queryKey: ['marketplaceProductCounts'],
+        queryFn: () =>
+            fetchGraphQL(`
+                query GetMarketplaceProductCounts {
+                    adminMarketplaceProductCounts {
+                        totalProducts
+                        officialCount
+                        vendorProposalCount
+                        pendingProducts
+                        unvalidatedVariantsCount
+                        approvedProducts
+                    }
+                }
+            `),
+        staleTime: 30_000,
     });
 
     // Fetch Collections
@@ -1389,7 +1437,8 @@ export function ProductListComponent() {
         queryFn: () => fetchGraphQL(GET_FACETS),
     });
 
-    const products: MarketplaceProduct[] = productsData?.products?.items || [];
+    const products: MarketplaceProduct[] = productsData?.adminMarketplaceProducts?.items || [];
+    const totalMarketplaceItems: number = productsData?.adminMarketplaceProducts?.totalItems || 0;
     const collections = collectionsData?.collections?.items || [];
     const facets = facetsData?.facets?.items || [];
     const vendors = vendorsData?.vendors?.items || [];
@@ -1398,9 +1447,9 @@ export function ProductListComponent() {
 
     // Automatically populate offersMap from productsData.sellerOffers on load
     useEffect(() => {
-        if (productsData?.products?.items) {
+        if (productsData?.adminMarketplaceProducts?.items) {
             const initialMap: Record<string, any[]> = {};
-            for (const p of productsData.products.items) {
+            for (const p of productsData.adminMarketplaceProducts.items) {
                 if (p.sellerOffers && p.sellerOffers.length > 0) {
                     initialMap[p.id] = p.sellerOffers;
                 }
@@ -1473,8 +1522,21 @@ export function ProductListComponent() {
         return counts;
     }, [products, getProductVendorIds]);
 
-    // KPI Metrics calculation
+    // KPI Metrics calculation (global DB counts when available, fallback to current page)
     const metrics = useMemo(() => {
+        const serverCounts = countsData?.adminMarketplaceProductCounts;
+        if (serverCounts) {
+            const totalVariants = products.reduce((acc, p) => acc + (p.variants?.length || 0), 0);
+            return {
+                totalProducts: serverCounts.totalProducts,
+                officialCount: serverCounts.officialCount,
+                vendorProposalCount: serverCounts.vendorProposalCount,
+                pendingProducts: serverCounts.pendingProducts,
+                unvalidatedVariantsCount: serverCounts.unvalidatedVariantsCount,
+                approvedProducts: serverCounts.approvedProducts,
+                totalVariants,
+            };
+        }
         const totalProducts = products.length;
         const officialCount = products.filter(p => !p.customFields?.vendor || p.customFields.vendor.name === 'Ahizan' || p.customFields.approvalStatus === 'approved').length;
         const vendorProposalCount = products.filter(p => !!p.customFields?.vendor && p.customFields.vendor.name !== 'Ahizan' && p.customFields?.approvalStatus !== 'approved').length;
@@ -1509,7 +1571,7 @@ export function ProductListComponent() {
             approvedProducts,
             totalVariants,
         };
-    }, [products, offersMap]);
+    }, [products, offersMap, countsData]);
 
     // Tab switcher without destroying the selected vendor filter
     const handleTabChange = (newTab: 'all' | 'official' | 'vendor_proposals' | 'pending' | 'unvalidated_variants' | 'settings') => {
@@ -1640,12 +1702,9 @@ export function ProductListComponent() {
         return list;
     }, [filteredProducts, sortBy, offersMap]);
 
-    // Paginated Products
-    const totalPages = Math.max(1, Math.ceil(sortedProducts.length / itemsPerPage));
-    const paginatedProducts = useMemo(() => {
-        const start = (currentPage - 1) * itemsPerPage;
-        return sortedProducts.slice(start, start + itemsPerPage);
-    }, [sortedProducts, currentPage, itemsPerPage]);
+    // Paginated Products (already filtered, sorted, and paginated on the server)
+    const totalPages = Math.max(1, Math.ceil(totalMarketplaceItems / itemsPerPage));
+    const paginatedProducts = products;
 
     // Approval / Moderation Mutation
     const approvalMutation = useMutation({
@@ -1915,7 +1974,7 @@ export function ProductListComponent() {
             // Case 2: Direct Re-greffing to an existing official catalog product
             if (data.targetProductIdToRegraft) {
                 const targetProd = regraftSearchResults.find((p: any) => String(p.id) === String(data.targetProductIdToRegraft)) || { id: data.targetProductIdToRegraft };
-                const currentProd = reviewProduct || (productsData?.products?.items || []).find((p: any) => String(p.id) === String(currentProdId));
+                const currentProd = reviewProduct || (productsData?.adminMarketplaceProducts?.items || []).find((p: any) => String(p.id) === String(currentProdId));
                 const variantIds = (currentProd?.variants || []).map((v: any) => String(v.id)).filter(Boolean);
 
                 if (variantIds.length > 0) {
@@ -3951,16 +4010,7 @@ export function ProductListComponent() {
                                 </button>
                                 
                                 <span style={{ fontSize: '12px', fontWeight: 700, color: '#0f172a', padding: '0 4px' }}>
-                                    {(productsData?.products?.totalItems || 0) > loadLimit && (
-                                        <button
-                                            type="button"
-                                            onClick={() => setLoadLimit(500)}
-                                            style={{ padding: '5px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', background: '#f8fafc', fontSize: '11px', fontWeight: 700, cursor: 'pointer', color: '#0369a1' }}
-                                        >
-                                            Tout charger ({productsData?.products?.totalItems})
-                                        </button>
-                                    )}
-                                    Page {currentPage} / {totalPages}
+                                    Page {currentPage} / {totalPages} ({totalMarketplaceItems} résultats)
                                 </span>
 
                                 <button

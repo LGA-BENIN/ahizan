@@ -385,9 +385,6 @@ export function AccountSettingsForm({ vendor, initialMarkets = [], initialNeighb
                     if (zoneId) {
                         setSelectedLocationId(zoneId);
                     }
-                    if (marketId && setSelectedMarketId) {
-                        setSelectedMarketId(marketId);
-                    }
 
                     if (fullAddress) {
                         const addressEl = document.getElementsByName('address')[0] as HTMLInputElement;
@@ -1064,7 +1061,7 @@ export function AccountSettingsForm({ vendor, initialMarkets = [], initialNeighb
                                                             maxLength={500}
                                                             onChange={(e) => {
                                                                 setDescLength(e.target.value.length);
-                                                                handleFormChange(e);
+                                                                handleFormChange();
                                                             }}
                                                             rows={4} 
                                                             className="rounded-xl bg-card border-border resize-none focus-visible:ring-2 focus-visible:ring-primary/10 transition-all duration-300 focus-visible:scale-[1.01]" 

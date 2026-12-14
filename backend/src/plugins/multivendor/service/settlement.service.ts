@@ -1,9 +1,11 @@
 import { Injectable } from '@nestjs/common';
+import { LessThanOrEqual } from 'typeorm';
 import {
     TransactionalConnection,
     RequestContext,
     Order,
     User,
+    Logger,
 } from '@vendure/core';
 import { Settlement, SettlementStatus } from '../entities/settlement.entity';
 import { Payout, PayoutStatus } from '../entities/payout.entity';
@@ -63,7 +65,7 @@ export class SettlementService {
 
             // If a suborder exists and is cancelled or draft, skip settlement
             if (sellerSubOrder && (sellerSubOrder.state === 'Cancelled' || sellerSubOrder.state === 'Draft')) {
-                console.log(`[SettlementService] Skipping Settlement for Vendor ${vendor.name}: Suborder state is ${sellerSubOrder.state}`);
+                Logger.debug(`Skipping Settlement for Vendor ${vendor.name}: Suborder state is ${sellerSubOrder.state}`, 'SettlementService');
                 continue;
             }
 
@@ -76,7 +78,9 @@ export class SettlementService {
             if (activeLines.length === 0) continue;
 
             const grossAmount = activeLines.reduce((sum, l) => sum + (l.linePriceWithTax || l.unitPriceWithTax * l.quantity), 0);
-            const commissionRate = vendor.commissionRate > 0 ? (vendor.commissionRate / 100) : 0.10;
+            const commissionRate = vendor.commissionRate != null && vendor.commissionRate >= 0
+                ? vendor.commissionRate / 100
+                : 0.10;
             const commissionAmount = Math.round(grossAmount * commissionRate);
             const netAmount = grossAmount - commissionAmount;
 
@@ -100,17 +104,27 @@ export class SettlementService {
                     status: SettlementStatus.HELD,
                     releaseDate
                 });
+            } else if (
+                settlement.status === SettlementStatus.RELEASED ||
+                settlement.status === SettlementStatus.PAID ||
+                settlement.status === SettlementStatus.CANCELLED
+            ) {
+                createdSettlements.push(settlement);
+                continue;
             } else {
                 settlement.grossAmount = grossAmount;
                 settlement.commissionAmount = commissionAmount;
+                settlement.commissionRate = commissionRate;
                 settlement.netAmount = netAmount;
                 settlement.status = SettlementStatus.HELD;
-                settlement.releaseDate = releaseDate;
+                if (!settlement.releaseDate) {
+                    settlement.releaseDate = releaseDate;
+                }
             }
 
             const saved = await settlementRepo.save(settlement);
             createdSettlements.push(saved);
-            console.log(`[SettlementService] Created Settlement #${saved.id} for Vendor ${vendor.name}: Gross=${grossAmount} FCFA, Commission=${commissionAmount} FCFA, Net=${netAmount} FCFA.`);
+            Logger.info(`Created Settlement #${saved.id} for Vendor ${vendor.name}: Gross=${grossAmount} FCFA, Commission=${commissionAmount} FCFA, Net=${netAmount} FCFA.`, 'SettlementService');
         }
 
         return createdSettlements;
@@ -194,7 +208,7 @@ export class SettlementService {
         });
 
         const savedPayout = await payoutRepo.save(payout);
-        console.log(`[SettlementService] Payout request #${savedPayout.id} created for ${vendor.name} (${amount} XOF). Status: ${savedPayout.status} (Requires approval: ${requiresApproval})`);
+        Logger.info(`Payout request #${savedPayout.id} created for ${vendor.name} (${amount} XOF). Status: ${savedPayout.status} (Requires approval: ${requiresApproval})`, 'SettlementService');
 
         return savedPayout;
     }
@@ -224,8 +238,37 @@ export class SettlementService {
         payout.approvedAt = new Date();
 
         const updated = await payoutRepo.save(payout);
-        console.log(`[SettlementService] ✅ Payout #${updated.id} approved by Manager. Ready for Mobile Money / Bank execution.`);
+        Logger.info(`Payout #${updated.id} approved by Manager. Ready for Mobile Money / Bank execution.`, 'SettlementService');
 
         return updated;
+    }
+
+    /**
+     * 6. Releases HELD settlements whose releaseDate has elapsed
+     */
+    async releaseDueSettlements(ctx?: RequestContext): Promise<number> {
+        const repo = ctx
+            ? this.connection.getRepository(ctx, Settlement)
+            : this.connection.rawConnection.getRepository(Settlement);
+
+        const dueSettlements = await repo.find({
+            where: {
+                status: SettlementStatus.HELD,
+                releaseDate: LessThanOrEqual(new Date()),
+            },
+        });
+
+        if (dueSettlements.length === 0) {
+            return 0;
+        }
+
+        for (const settlement of dueSettlements) {
+            settlement.status = SettlementStatus.RELEASED;
+        }
+
+        await repo.save(dueSettlements);
+        Logger.info(`Released ${dueSettlements.length} due settlement(s).`, 'SettlementService');
+
+        return dueSettlements.length;
     }
 }

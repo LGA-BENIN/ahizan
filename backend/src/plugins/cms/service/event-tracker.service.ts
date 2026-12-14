@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { TransactionalConnection, ID } from '@vendure/core';
+import { TransactionalConnection, ID, Logger } from '@vendure/core';
 import { CMSEventLog, EventType } from '../entities/event-log.entity';
 
 export interface TrackEventInput {
@@ -49,7 +49,7 @@ export class EventTrackerService {
 
             await repo.save(entities);
         } catch (err) {
-            console.error('[EventTrackerService] Error flushing event queue:', err);
+            Logger.error(`Error flushing event queue: ${err instanceof Error ? err.message : String(err)}`, 'EventTrackerService', err instanceof Error ? err.stack : undefined);
         } finally {
             this.isProcessing = false;
         }

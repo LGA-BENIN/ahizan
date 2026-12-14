@@ -91,14 +91,12 @@ export async function setShippingAddress(
             {input: normalized},
             {useAuthToken: true}
         );
-        if (billingResult.headers) {
-            const token = billingResult.headers.get('vendure-auth-token');
-            if (token) await setAuthToken(token);
+        if (billingResult.token) {
+            await setAuthToken(billingResult.token);
         }
     } else {
-        if (shippingResult.headers) {
-            const token = shippingResult.headers.get('vendure-auth-token');
-            if (token) await setAuthToken(token);
+        if (shippingResult.token) {
+            await setAuthToken(shippingResult.token);
         }
     }
 
@@ -118,9 +116,8 @@ export async function setShippingMethod(shippingMethodId: string) {
         throw new Error('Failed to set shipping method');
     }
 
-    if (result.headers) {
-        const token = result.headers.get('vendure-auth-token');
-        if (token) await setAuthToken(token);
+    if (result.token) {
+        await setAuthToken(result.token);
     }
 
     revalidatePath('/checkout');
@@ -234,9 +231,8 @@ export async function setCustomerForOrder(
 
     switch (response.__typename) {
         case 'Order':
-            if (result.headers) {
-                const token = result.headers.get('vendure-auth-token');
-                if (token) await setAuthToken(token);
+            if (result.token) {
+                await setAuthToken(result.token);
             }
             revalidatePath('/checkout');
             return { success: true };

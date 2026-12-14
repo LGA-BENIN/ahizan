@@ -1,6 +1,7 @@
 'use client';
 
 import { toOptionCode } from '@/lib/option-code';
+import { sanitizeHtml } from '@/lib/sanitize-html';
 import React, { useState, useEffect, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import { query } from '@/lib/vendure/api';
@@ -650,7 +651,7 @@ export default function EditProductForm({ product, collectionTree, marketplaceSe
                                     <div className="font-bold text-muted-foreground uppercase text-[10px] tracking-wider">Description de référence :</div>
                                     <div 
                                         className="line-clamp-3 text-muted-foreground text-xs leading-relaxed prose prose-sm max-w-none"
-                                        dangerouslySetInnerHTML={{ __html: product.description || '<i>Aucune description fournie</i>' }}
+                                        dangerouslySetInnerHTML={{ __html: sanitizeHtml(product.description) || '<i>Aucune description fournie</i>' }}
                                     />
                                 </div>
                             </div>

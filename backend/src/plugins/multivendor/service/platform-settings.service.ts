@@ -1,5 +1,5 @@
 import { Injectable, OnApplicationBootstrap } from '@nestjs/common';
-import { TransactionalConnection, RequestContext, Channel, User } from '@vendure/core';
+import { TransactionalConnection, RequestContext, Channel, User, Logger } from '@vendure/core';
 import { PlatformSettings } from '../entities/platform-settings.entity';
 
 @Injectable()
@@ -45,7 +45,7 @@ export class PlatformSettingsService implements OnApplicationBootstrap {
     }
 
     async updateSettings(ctx: RequestContext, input: Partial<PlatformSettings>): Promise<PlatformSettings> {
-        console.log('[PlatformSettingsService.updateSettings] Input:', JSON.stringify(input));
+        Logger.debug(`updateSettings input: ${JSON.stringify(input)}`, 'PlatformSettingsService');
         const settings = await this.getOrCreateSettings(ctx);
         
         const updateFields: any = {};
@@ -69,7 +69,7 @@ export class PlatformSettingsService implements OnApplicationBootstrap {
                 : input.collectionCommissionRates;
         }
 
-        console.log('[PlatformSettingsService.updateSettings] Update Fields:', JSON.stringify(updateFields));
+        Logger.debug(`updateSettings updateFields: ${JSON.stringify(updateFields)}`, 'PlatformSettingsService');
         
         await this.connection.getRepository(ctx, PlatformSettings).update('platform_settings', updateFields);
         
@@ -80,9 +80,9 @@ export class PlatformSettingsService implements OnApplicationBootstrap {
         try {
             await this.fixCorruptedJsonColumns();
             await this.getOrCreateSettings();
-            console.log('PlatformSettingsService: Settings initialized.');
+            Logger.info('Settings initialized.', 'PlatformSettingsService');
         } catch (e) {
-            console.error('PlatformSettingsService: Failed to initialize settings:', e);
+            Logger.error(`Failed to initialize settings: ${e instanceof Error ? e.message : String(e)}`, 'PlatformSettingsService', e instanceof Error ? e.stack : undefined);
         }
     }
 
@@ -106,11 +106,11 @@ export class PlatformSettingsService implements OnApplicationBootstrap {
                 
                 if (needsSave) {
                     await repo.save(settings);
-                    console.log('[PlatformSettingsService] Fixed corrupted JSON columns');
+                    Logger.info('Fixed corrupted JSON columns', 'PlatformSettingsService');
                 }
             }
         } catch (err) {
-            console.error('[PlatformSettingsService] Error fixing JSON columns:', err);
+            Logger.error(`Error fixing JSON columns: ${err instanceof Error ? err.message : String(err)}`, 'PlatformSettingsService', err instanceof Error ? err.stack : undefined);
         }
     }
 }

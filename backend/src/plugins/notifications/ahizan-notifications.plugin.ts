@@ -6,6 +6,9 @@ import {
     RequestContext,
     Ctx,
 } from '@vendure/core';
+import { manageNotificationsPermission } from './notifications.permissions';
+
+export { manageNotificationsPermission };
 import { Args, Mutation, Resolver } from '@nestjs/graphql';
 import gql from 'graphql-tag';
 import { BrevoSettings } from './entities/brevo-settings.entity';
@@ -106,6 +109,15 @@ export class NotificationsShopResolver {
         BrevoSmsService,
     ],
     compatibility: '^3.0.0',
+    configuration: config => {
+        if (!config.authOptions.customPermissions) {
+            config.authOptions.customPermissions = [];
+        }
+        if (!config.authOptions.customPermissions.some((p: any) => p.name === 'ManageNotifications')) {
+            config.authOptions.customPermissions.push(manageNotificationsPermission);
+        }
+        return config;
+    },
 })
 export class AhizanNotificationsPlugin { }
 

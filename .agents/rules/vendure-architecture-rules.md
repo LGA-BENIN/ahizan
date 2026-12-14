@@ -51,3 +51,27 @@ Vendure implémente le modèle multi-vendeur via :
 - **Storefront (Client)** : Consomme l'API `/shop-api` avec le header de Channel par défaut ou dynamique.
 - **Espace Vendeur (Seller)** : Consomme l'API `/admin-api` avec le header `vendure-token: <channel-token>` du vendeur et le token d'authentification vendeur.
 - **Codegen** : Toujours exécuter ou maintenir à jour le GraphQL Codegen pour garantir un typage TypeScript strict côté frontend et backend.
+
+---
+
+## 6. Exploitation Production, Docker, PostgreSQL & Qualité Code
+
+### A. Déploiement Docker & Nginx Proxy
+1. **Rafraîchissement DNS `nginx-proxy` obligatoire** : `nginx-proxy` met en cache les IP des conteneurs au démarrage. Après tout `docker compose up -d` recréant `vendure`, `storefront`, `seller` ou `auth`, exécuter impérativement :
+   ```bash
+   docker exec nginx-proxy nginx -s reload
+   ```
+   Sans cela, les appels vers `/assets/*`, `/shop-api` ou `/admin-api` risquent de renvoyer `500` ou `504`.
+2. **Builds Next.js `standalone`** : `Storefront`, `seller` et `auth` doivent conserver `output: 'standalone'` dans `next.config.ts`, avec des Dockerfiles ne copiant que `public/`, `.next/standalone` et `.next/static` afin de maintenir une empreinte RAM minimale (~30–60 MiB par conteneur).
+3. **Worker Vendure dédié** : Les tâches `JobQueue` tournent dans le conteneur `vendure_worker` (`ahizan_worker` via `npm run start:worker`). Ne pas réintroduire `child_process.fork()` dans `backend/src/index.ts`.
+
+### B. PostgreSQL, Indexation & Migrations
+1. **Limite B-tree PostgreSQL (8 191 octets)** : Ne jamais poser d'index B-tree sur des colonnes texte potentiellement longues (ex. `search_index_item.description`, champs `simple-json`, descriptions produits), sous peine d'erreur `54000` bloquant le `JobQueue` `update-search-index`. Utiliser `pg_trgm` (`USING gin (<colonne> gin_trgm_ops)`).
+2. **Intégrité `simple-json` & Migrations** : Toute évolution de schéma ou correction de données doit passer par une migration TypeORM idempotente dans `backend/src/migrations/` (`DB_SYNCHRONIZE=false` en production).
+
+### C. Qualité Code & Checklist Avant Production
+1. **Gestion d'erreurs & Logs** : Interdiction des `catch (...) {}` silencieux et des `console.log` en production backend — utiliser `Logger` de `@vendure/core` avec un contexte explicite.
+2. **Validation pré-déploiement** :
+   - `backend` : `npm run build` (`tsc`) doit passer avec `exit 0`.
+   - `docker-compose.yml` : `docker compose config --quiet` doit passer avec `exit 0`.
+   - Après redémarrage : vérifier `docker ps`, `docker stats --no-stream`, les logs de `ahizan_backend` / `ahizan_worker` (aucune erreur `54000` ni `TypeORM Patch`), et tester les URLs publiques (`ahizan.com`, `seller.ahizan.com`, `administrator.ahizan.com`, `api.ahizan.com/health`, `auth.ahizan.com`, `ai.ahizan.com/api/health`).

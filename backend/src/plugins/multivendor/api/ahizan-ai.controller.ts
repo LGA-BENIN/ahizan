@@ -1,4 +1,5 @@
 import { Controller, Get, Post, Put, Delete, Param, Body, Req, Res, HttpStatus, All } from '@nestjs/common';
+import { Logger } from '@vendure/core';
 import type { Request, Response } from 'express';
 
 const AI_SERVICE_HOSTS = [
@@ -107,8 +108,8 @@ async function pipeStream(
             }
             res.end();
             return;
-        } catch {
-            // essayer l'hôte suivant
+        } catch (err) {
+            Logger.warn(`AI streaming host ${base} unreachable: ${err instanceof Error ? err.message : String(err)}`, 'AhizanAIProxyController');
         }
     }
     res.status(HttpStatus.SERVICE_UNAVAILABLE).json({ error: 'Ahizan AI streaming unavailable' });

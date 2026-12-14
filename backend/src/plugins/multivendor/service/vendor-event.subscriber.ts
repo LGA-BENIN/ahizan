@@ -1,5 +1,5 @@
 import { Injectable, OnApplicationBootstrap } from '@nestjs/common';
-import { EventBus, OrderLineEvent, RequestContext, OrderService, TransactionalConnection, OrderStateTransitionEvent, ProductEvent, Product, ProductVariantService, Role } from '@vendure/core';
+import { EventBus, OrderLineEvent, RequestContext, OrderService, TransactionalConnection, OrderStateTransitionEvent, ProductEvent, Product, ProductVariantService, Role, Logger } from '@vendure/core';
 import { EntitySubscriberInterface, EventSubscriber } from 'typeorm';
 import { filter } from 'rxjs/operators';
 import { VendorService } from './vendor.service';
@@ -30,6 +30,26 @@ export class VendorOrderSubscriber implements OnApplicationBootstrap {
     ) { }
 
     onApplicationBootstrap() {
+        // Ensure PostgreSQL pg_trgm GIN indexes exist for fast, low-CPU ILIKE searches
+        void (async () => {
+            try {
+                await this.connection.rawConnection.query(`CREATE EXTENSION IF NOT EXISTS pg_trgm`);
+                const indexQueries = [
+                    `CREATE INDEX IF NOT EXISTS idx_product_translation_name_trgm ON product_translation USING gin (name gin_trgm_ops)`,
+                    `CREATE INDEX IF NOT EXISTS idx_product_variant_sku_trgm ON product_variant USING gin (sku gin_trgm_ops)`,
+                    `CREATE INDEX IF NOT EXISTS idx_vendor_name_trgm ON vendor USING gin (name gin_trgm_ops)`,
+                    `CREATE INDEX IF NOT EXISTS idx_vendor_email_trgm ON vendor USING gin (email gin_trgm_ops)`,
+                    `CREATE INDEX IF NOT EXISTS idx_vendor_phone_trgm ON vendor USING gin ("phoneNumber" gin_trgm_ops)`,
+                    `CREATE INDEX IF NOT EXISTS idx_vendor_zone_trgm ON vendor USING gin (zone gin_trgm_ops)`,
+                ];
+                for (const q of indexQueries) {
+                    await this.connection.rawConnection.query(q).catch(() => null);
+                }
+            } catch (err) {
+                Logger.warn(`pg_trgm index initialization warning: ${err instanceof Error ? err.message : String(err)}`, 'VendorOrderSubscriber');
+            }
+        })();
+
         try {
             const fs = require('fs');
             const path = require('path');
@@ -46,7 +66,7 @@ export class VendorOrderSubscriber implements OnApplicationBootstrap {
                         '...rolePerms,'
                     );
                     fs.writeFileSync(targetPath, content);
-                    console.log('[MultivendorPlugin] Successfully patched get-user-channels-permissions.js!');
+                    Logger.info('Successfully patched get-user-channels-permissions.js!', 'MultivendorPlugin');
                 }
             }
             const pvPath = path.join(process.cwd(), 'node_modules/@vendure/core/dist/service/services/product-variant.service.js');
@@ -106,14 +126,14 @@ export class VendorOrderSubscriber implements OnApplicationBootstrap {
                     ".leftJoin('productvariant.channels', 'channel')"
                 );
                 fs.writeFileSync(pvPath, pvContent);
-                console.log('[MultivendorPlugin] Successfully patched product-variant.service.js!');
+                Logger.info('Successfully patched product-variant.service.js!', 'MultivendorPlugin');
             }
             const smPath = path.join(process.cwd(), 'node_modules/@vendure/core/dist/service/services/stock-movement.service.js');
             if (fs.existsSync(smPath)) {
                 let smContent = fs.readFileSync(smPath, 'utf8');
                 smContent = smContent.replace(/await this\.globalSettingsService\.getSettings\(ctx\)/g, "(await this.globalSettingsService.getSettings(ctx) || { outOfStockThreshold: 0, trackInventory: false })");
                 fs.writeFileSync(smPath, smContent);
-                console.log('[MultivendorPlugin] Successfully patched stock-movement.service.js!');
+                Logger.info('Successfully patched stock-movement.service.js!', 'MultivendorPlugin');
             }
             const mcslPath = path.join(process.cwd(), 'node_modules/@vendure/core/dist/config/catalog/multi-channel-stock-location-strategy.js');
             if (fs.existsSync(mcslPath)) {
@@ -124,7 +144,7 @@ export class VendorOrderSubscriber implements OnApplicationBootstrap {
                     'async getVariantStockSettings(ctx, variant) {\n        if (!variant) return { inventoryNotTracked: true, effectiveOutOfStockThreshold: 0 };'
                 );
                 fs.writeFileSync(mcslPath, mcslContent);
-                console.log('[MultivendorPlugin] Successfully patched multi-channel-stock-location-strategy.js!');
+                Logger.info('Successfully patched multi-channel-stock-location-strategy.js!', 'MultivendorPlugin');
             }
             const gsPath = path.join(process.cwd(), 'node_modules/@vendure/core/dist/service/services/global-settings.service.js');
             if (fs.existsSync(gsPath)) {
@@ -155,7 +175,7 @@ export class VendorOrderSubscriber implements OnApplicationBootstrap {
     }`
                 );
                 fs.writeFileSync(gsPath, gsContent);
-                console.log('[MultivendorPlugin] Successfully patched global-settings.service.js!');
+                Logger.info('Successfully patched global-settings.service.js!', 'MultivendorPlugin');
             }
             const assetPath = path.join(process.cwd(), 'node_modules/@vendure/core/dist/service/services/asset.service.js');
             if (fs.existsSync(assetPath)) {
@@ -166,11 +186,11 @@ export class VendorOrderSubscriber implements OnApplicationBootstrap {
                         'const hasPermission = ctx.isAuthorized || await this.roleService.userHasPermissionOnChannel'
                     );
                     fs.writeFileSync(assetPath, assetContent);
-                    console.log('[MultivendorPlugin] Successfully patched asset.service.js!');
+                    Logger.info('Successfully patched asset.service.js!', 'MultivendorPlugin');
                 }
             }
         } catch (err: any) {
-            console.error('[MultivendorPlugin] Failed to apply patches:', err?.message);
+            Logger.error(`Failed to apply patches: ${err?.message || err}`, 'MultivendorPlugin', err?.stack);
         }
         // Calculate & record Commission amount on PaymentSettled
         this.eventBus
@@ -201,7 +221,9 @@ export class VendorOrderSubscriber implements OnApplicationBootstrap {
                                     `UPDATE product SET "customFieldsVendorid" = NULL WHERE id = $1 AND "customFieldsVendorid" IS NOT NULL`,
                                     [event.product.id]
                                 );
-                            } catch (e) {}
+                            } catch (e) {
+                                Logger.warn(`Failed to detach vendor from approved product ${event.product.id}: ${e instanceof Error ? e.message : String(e)}`, 'VendorOrderSubscriber');
+                            }
                         }
                     }
                 }, 100);
@@ -225,7 +247,7 @@ export class VendorOrderSubscriber implements OnApplicationBootstrap {
         if (commission <= 0) return;
 
         await this.vendorService.creditWallet(ctx, (vendorEntity as any).id.toString(), commission);
-        console.log(`[Wallet] Refunded ${commission} to vendor ${vendorEntity.name} for cancelled order ${orderId}`);
+        Logger.info(`Refunded ${commission} to vendor ${vendorEntity.name} for cancelled order ${orderId}`, 'VendorOrderSubscriber');
     }
 
     /**
@@ -350,7 +372,7 @@ export class VendorOrderSubscriber implements OnApplicationBootstrap {
                     "priceWithTax" = EXCLUDED."priceWithTax";
             `, [pId]).catch(() => null);
         } catch (e) {
-            console.error('[syncProductVariantsEnablement] Error:', e);
+            Logger.error(`syncProductVariantsEnablement error: ${e instanceof Error ? e.message : String(e)}`, 'VendorOrderSubscriber', e instanceof Error ? e.stack : undefined);
         }
     }
 }

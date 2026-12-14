@@ -1,6 +1,6 @@
 export const GET_VENDORS = `
-    query GetVendors($options: VendorListOptions) {
-        vendors(options: $options) {
+    query GetVendors($options: VendorListOptions, $search: String) {
+        vendors(options: $options, search: $search) {
             items {
                 id
                 createdAt

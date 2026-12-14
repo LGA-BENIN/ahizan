@@ -45,6 +45,37 @@ services:
       - ./backend/static/assets:/usr/src/app/static/assets
     logging: *default-logging
 
+  vendure_worker:
+    image: ahizan-vendure_v2
+    build:
+      context: .
+      dockerfile: docker/vendure/Dockerfile
+    container_name: ahizan_worker
+    restart: unless-stopped
+    mem_limit: 1024m
+    command: ["npm", "run", "start:worker"]
+    env_file: .env
+    environment:
+      - DB_HOST=${DB_HOST}
+      - DB_PORT=${DB_PORT}
+      - DB_NAME=${DB_NAME}
+      - DB_USERNAME=${DB_USERNAME}
+      - DB_PASSWORD=${DB_PASSWORD}
+      - STOREFRONT_URL=https://ahizan.com
+      - SELLER_URL=https://seller.ahizan.com
+      - ADMIN_URL=https://administrator.ahizan.com
+      - ASSET_URL_PREFIX=https://api.ahizan.com/assets/
+      - VAPID_PUBLIC_KEY=${VAPID_PUBLIC_KEY}
+      - VAPID_PRIVATE_KEY=${VAPID_PRIVATE_KEY}
+      - VAPID_EMAIL=${VAPID_EMAIL}
+    depends_on:
+      - db
+    networks:
+      - internal
+    volumes:
+      - ./backend/static/assets:/usr/src/app/static/assets
+    logging: *default-logging
+
   storefront:
     image: ahizan-storefront
     build:

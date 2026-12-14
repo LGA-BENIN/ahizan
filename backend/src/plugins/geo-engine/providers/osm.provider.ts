@@ -1,3 +1,4 @@
+import { Logger } from '@vendure/core';
 import { IGeoProvider, GeoSearchResult, ReverseGeocodeResult } from './geo-provider.interface';
 
 export class OSMProvider implements IGeoProvider {
@@ -18,7 +19,7 @@ export class OSMProvider implements IGeoProvider {
                 rawAddress: item.address,
             }));
         } catch (e) {
-            console.error('[OSMProvider] searchAddress error:', e);
+            Logger.error(`searchAddress error: ${e instanceof Error ? e.message : String(e)}`, 'OSMProvider', e instanceof Error ? e.stack : undefined);
             return [];
         }
     }
@@ -64,7 +65,7 @@ export class OSMProvider implements IGeoProvider {
                 rawAddress: addr,
             };
         } catch (e) {
-            console.warn('[OSMProvider] reverseGeocode fallback timeout or error:', e);
+            Logger.warn(`reverseGeocode fallback timeout or error: ${e instanceof Error ? e.message : String(e)}`, 'OSMProvider');
             return null;
         }
     }

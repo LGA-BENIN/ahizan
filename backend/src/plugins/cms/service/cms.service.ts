@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { EntityHydrator, ListQueryBuilder, TransactionalConnection, ID, RequestContext, PaginatedList } from '@vendure/core';
+import { EntityHydrator, ListQueryBuilder, TransactionalConnection, ID, RequestContext, PaginatedList, Logger } from '@vendure/core';
 import { DeletionResponse, DeletionResult } from '@vendure/common/lib/generated-types';
 import { Page } from '../entities/page.entity';
 import { PageSection } from '../entities/section.entity';
@@ -125,7 +125,7 @@ export class CMSService {
                     }
                 }
             } catch (e) {
-                console.error('[CMS Service] Error parsing active season preset sectionsJson:', e);
+                Logger.error(`${'[CMS Service] Error parsing active season preset sectionsJson:'} ${e instanceof Error ? e.message : String(e)}`, 'CMSService', e instanceof Error ? e.stack : undefined);
             }
         }
 
@@ -184,7 +184,7 @@ export class CMSService {
                         }
                     }
                 } catch (e) {
-                    console.error('[CMS Service] Error parsing fallback default habillage preset:', e);
+                    Logger.error(`${'[CMS Service] Error parsing fallback default habillage preset:'} ${e instanceof Error ? e.message : String(e)}`, 'CMSService', e instanceof Error ? e.stack : undefined);
                 }
             }
         }
@@ -321,7 +321,7 @@ export class CMSService {
 
                             s.dataJson = JSON.stringify(data);
                         } catch (e) {
-                            console.error(`Failed to parse/process template section dataJson for market ${market.name}, section ${section.id}:`, e);
+                            Logger.error(`${`Failed to parse/process template section dataJson for market ${market.name}, section ${section.id}:`} ${e instanceof Error ? e.message : String(e)}`, 'CMSService', e instanceof Error ? e.stack : undefined);
                         }
                     }
                     return s;
@@ -584,7 +584,7 @@ export class CMSService {
 
                             s.dataJson = JSON.stringify(data);
                         } catch (e) {
-                            console.error(`Failed to parse/process template section dataJson for neighborhood ${geo.name}, section ${section.id}:`, e);
+                            Logger.error(`${`Failed to parse/process template section dataJson for neighborhood ${geo.name}, section ${section.id}:`} ${e instanceof Error ? e.message : String(e)}`, 'CMSService', e instanceof Error ? e.stack : undefined);
                         }
                     }
                     return s;
@@ -1043,14 +1043,14 @@ export class CMSService {
     }
 
     async ensureHomePage(ctx: RequestContext) {
-        console.log('[CMSService] Checking for "home" page...');
+        Logger.info('[CMSService] Checking for "home" page...', 'CMSService');
         let homepage = await this.connection.getRepository(ctx, Page).findOne({
             where: { slug: 'home' },
             relations: ['sections']
         });
 
         if (!homepage) {
-            console.log('[CMSService] No "home" page found. Creating default with sections...');
+            Logger.info('[CMSService] No "home" page found. Creating default with sections...', 'CMSService');
             try {
                 homepage = await this.createPage(ctx, {
                     slug: 'home',
@@ -1059,7 +1059,7 @@ export class CMSService {
                     isActive: true
                 });
             } catch (err: any) {
-                console.error('[CMSService] Failed to create default "home" page:', err.message);
+                Logger.error(`${'[CMSService] Failed to create default "home" page:'} ${err.message instanceof Error ? err.message.message : String(err.message)}`, 'CMSService', err.message instanceof Error ? err.message.stack : undefined);
                 return;
             }
         }
@@ -1067,7 +1067,7 @@ export class CMSService {
         // Provision Parallel Worlds first if no presets exist
         const presetsCount = await this.connection.getRepository(ctx, PagePreset).count();
         if (presetsCount === 0) {
-            console.log('[CMSService] No habillages found. Creating parallel worlds...');
+            Logger.info('[CMSService] No habillages found. Creating parallel worlds...', 'CMSService');
             await this.createParallelWorldHabillages(ctx, homepage.id);
         }
 
@@ -1077,7 +1077,7 @@ export class CMSService {
         const missingMandatory = mandatoryTypes.some(type => !existingTypes.includes(type));
 
         if (homepage && (!homepage.sections || homepage.sections.length === 0 || missingMandatory)) {
-            console.log(`[CMSService] Home page needs initialization. Attempting default habillage publication...`);
+            Logger.info(`[CMSService] Home page needs initialization. Attempting default habillage publication...`, 'CMSService');
             const defaultPreset = await this.connection.getRepository(ctx, PagePreset).findOne({
                 where: { isDefault: true }
             });
@@ -1087,7 +1087,7 @@ export class CMSService {
                 await this.migrateLegacyData(ctx, homepage.id);
             }
         } else {
-            console.log('[CMSService] "home" page already exists and is fully populated.');
+            Logger.info('[CMSService] "home" page already exists and is fully populated.', 'CMSService');
         }
 
         // Also ensure flash_deals and local_discovery pages exist with default sections
@@ -1119,7 +1119,7 @@ export class CMSService {
                 await this.seedLocalDiscoverySections(ctx, localPage);
             }
         } catch (e: any) {
-            console.warn('[CMSService] ensureSystemPages warning:', e.message);
+            Logger.warn(`${'[CMSService] ensureSystemPages warning:'} ${e.message}`, 'CMSService');
         }
     }
 
@@ -1204,7 +1204,7 @@ export class CMSService {
             const data = await fs.readFile(defaultHabillagePath, 'utf-8');
             habillage1Sections = JSON.parse(data);
         } catch (e) {
-            console.error('[CMSService] Failed to read default-habillage.json, using fallback baseSections:', e);
+            Logger.error(`${'[CMSService] Failed to read default-habillage.json, using fallback baseSections:'} ${e instanceof Error ? e.message : String(e)}`, 'CMSService', e instanceof Error ? e.stack : undefined);
             habillage1Sections = baseSections;
         }
 
@@ -1325,7 +1325,7 @@ export class CMSService {
             })
         });
 
-        console.log(`[CMSService] Legacy migration completed for page ${pageId}. Created ${order} sections.`);
+        Logger.info(`[CMSService] Legacy migration completed for page ${pageId}. Created ${order} sections.`, 'CMSService');
     }
 
     async clearPageSections(ctx: RequestContext, pageId: ID) {
@@ -1483,7 +1483,9 @@ export class CMSService {
             try {
                 const { CMSPlugin } = require('../cms.plugin');
                 CMSPlugin.watermarkServiceInstance?.clearCache();
-            } catch (e) {}
+            } catch (e) {
+                Logger.warn(`Failed to clear watermark cache: ${e instanceof Error ? e.message : String(e)}`, 'CMSService');
+            }
         }
         return saved;
     }
@@ -1537,7 +1539,7 @@ export class CMSService {
             for (const s of parsed) {
                 if (!s.type) throw new Error('Section sans type détectée');
                 if (!knownTypes.includes(s.type)) {
-                    console.warn(`[CMS] Type de section non reconnu: ${s.type} — sera conservé tel quel`);
+                    Logger.warn(`[CMS] Type de section non reconnu: ${s.type} — sera conservé tel quel`, 'CMSService');
                 }
             }
         }
@@ -1944,19 +1946,19 @@ export class CMSService {
     }
 
     async previewHabillage(ctx: RequestContext, presetId: ID): Promise<any> {
-        console.log('[CMS Service] previewHabillage called with presetId:', presetId, 'channelId:', ctx.channelId);
+        Logger.info(`${'[CMS Service] previewHabillage called with presetId:'} ${presetId} ${'channelId:'} ${ctx.channelId}`, 'CMSService');
         // Use raw repository to bypass channel filtering — preview must work across channels
         const preset = await this.connection.getRepository(ctx, PagePreset)
             .createQueryBuilder('preset')
             .where('preset.id = :id', { id: presetId })
             .getOne();
         if (!preset) {
-            console.error('[CMS Service] preset NOT FOUND for id:', presetId);
+            Logger.error(`preset NOT FOUND for id: ${presetId}`, 'CMSService');
             throw new Error(`Habillage avec l'ID ${presetId} introuvable`);
         }
-        console.log('[CMS Service] preset found:', preset.id, preset.name, 'isDefault:', preset.isDefault);
+        Logger.info(`${'[CMS Service] preset found:'} ${preset.id} ${preset.name} ${'isDefault:'} ${preset.isDefault}`, 'CMSService');
         const rawSections = JSON.parse(preset.sectionsJson);
-        console.log('[CMS Service] rawSections count:', rawSections.length, 'types:', rawSections.map((s: any) => s.type).join(', '));
+        Logger.info(`${'[CMS Service] rawSections count:'} ${rawSections.length} ${'types:'} ${rawSections.map((s: any) => s.type).join(', ')}`, 'CMSService');
 
         const sections = (Array.isArray(rawSections) ? rawSections : []).map((s: any, i: number) => ({
             id: `preview-${s.type}-${i}`,

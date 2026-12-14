@@ -7,7 +7,8 @@ import {
     ProductVariantPriceCalculationArgs,
     TransactionalConnection,
     Injector,
-    idsAreEqual
+    idsAreEqual,
+    Logger,
 } from '@vendure/core';
 import { SellerOffer } from '../entities/seller-offer.entity';
 
@@ -126,7 +127,7 @@ export class AhizanProductVariantPriceCalculationStrategy implements ProductVari
                 }
             }
         } catch (err) {
-            console.error('[AhizanProductVariantPriceCalculationStrategy] Error fetching seller offers:', err);
+            Logger.error(`Error fetching seller offers: ${err instanceof Error ? err.message : String(err)}`, 'AhizanProductVariantPriceCalculationStrategy', err instanceof Error ? err.stack : undefined);
         }
 
         // Fallback to default variant price if no seller offers exist

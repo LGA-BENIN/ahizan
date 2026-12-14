@@ -47,7 +47,7 @@ export default async function CheckoutPage(_props: PageProps<'/checkout'>) {
     const addresses = addressesRes.data.activeCustomer?.addresses || [];
     const shippingMethods = shippingMethodsRes.data.eligibleShippingMethods || [];
     const paymentMethods =
-        paymentMethodsRes.data.eligiblePaymentMethods?.filter((m) => m.isEligible) || [];
+        paymentMethodsRes.data.eligiblePaymentMethods?.filter((m: any) => m.isEligible) || [];
 
     return (
         <div className="container mx-auto px-4 py-8">

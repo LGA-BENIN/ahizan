@@ -44,34 +44,47 @@ const baseShape = {
     shopDescription: z.string().optional(),
 };
 
-const passwordRefinement = (data: any) => data.password === data.confirmPassword;
-const passwordRefinementConfig = {
-    message: "Les mots de passe ne correspondent pas",
-    path: ["confirmPassword"],
-};
-
-// Enterprise extensions
-const enterpriseSchema = z.object({
+// Combined schema for form validation
+const registrationSchema = z.object({
     ...baseShape,
-    sellerType: z.literal('ENTERPRISE'),
-    raisonSociale: z.string().min(2, 'La Raison Sociale est requise'),
-    rccm: z.string().min(2, 'Le RCCM est requis'),
-    ifu: z.string().min(2, "L'IFU est requis"),
+    sellerType: z.enum(['ONLINE', 'SHOP', 'ENTERPRISE']),
+    raisonSociale: z.string().optional(),
+    rccm: z.string().optional(),
+    ifu: z.string().optional(),
     cnss: z.string().optional(),
     siegeAddress: z.string().optional(),
-}).refine(passwordRefinement, passwordRefinementConfig);
-
-// Other types extensions
-const otherSchema = z.object({
-    ...baseShape,
-    sellerType: z.enum(['ONLINE', 'SHOP']),
-}).refine(passwordRefinement, passwordRefinementConfig);
-
-// Combined schema for form validation
-const registrationSchema = z.discriminatedUnion('sellerType', [
-    otherSchema,
-    enterpriseSchema,
-]);
+}).superRefine((data, ctx) => {
+    if (data.password !== data.confirmPassword) {
+        ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: "Les mots de passe ne correspondent pas",
+            path: ["confirmPassword"],
+        });
+    }
+    if (data.sellerType === 'ENTERPRISE') {
+        if (!data.raisonSociale || data.raisonSociale.trim().length < 2) {
+            ctx.addIssue({
+                code: z.ZodIssueCode.custom,
+                message: 'La Raison Sociale est requise',
+                path: ['raisonSociale'],
+            });
+        }
+        if (!data.rccm || data.rccm.trim().length < 2) {
+            ctx.addIssue({
+                code: z.ZodIssueCode.custom,
+                message: 'Le RCCM est requis',
+                path: ['rccm'],
+            });
+        }
+        if (!data.ifu || data.ifu.trim().length < 2) {
+            ctx.addIssue({
+                code: z.ZodIssueCode.custom,
+                message: "L'IFU est requis",
+                path: ['ifu'],
+            });
+        }
+    }
+});
 
 type RegistrationFormValues = z.infer<typeof registrationSchema>;
 

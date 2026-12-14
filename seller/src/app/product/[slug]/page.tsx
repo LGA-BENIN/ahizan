@@ -75,7 +75,7 @@ export default async function ProductDetailPage({params, searchParams}: PageProp
     }
 
     // Get the primary collection (prefer deepest nested / most specific)
-    const primaryCollection = product.collections?.find(c => c.parent?.id) ?? product.collections?.[0];
+    const primaryCollection = product.collections?.find((c: any) => c.parent?.id) ?? product.collections?.[0];
 
     return (
         <>

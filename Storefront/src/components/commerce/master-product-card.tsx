@@ -123,9 +123,7 @@ export function MasterProductCard({ item, config }: MasterProductCardProps) {
         || item.imageUrl 
         || null;
     const resolvedUrl = getAssetUrl(rawAsset);
-    const displayImageUrl = (resolvedUrl && !resolvedUrl.includes('whatsapp-image')) 
-        ? resolvedUrl 
-        : null;
+    const displayImageUrl = resolvedUrl || null;
     const defaultProductImage = themeSettings?.defaultProductImage ? getAssetUrl(themeSettings.defaultProductImage) : null;
     const finalImageUrl = !imgFailed ? (displayImageUrl || defaultProductImage) : null;
     const isDisplayGif = isGif(finalImageUrl);

@@ -6,11 +6,10 @@ import { ResultOf } from '@/graphql';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
-import {SearchProductsQuery} from "@/lib/vendure/queries";
 
 interface FacetFiltersProps {
     productDataPromise: Promise<{
-        data: ResultOf<typeof SearchProductsQuery>;
+        data: any;
         token?: string;
     }>;
 }
@@ -29,7 +28,7 @@ export  function FacetFilters({ productDataPromise }: FacetFiltersProps) {
         values: Array<{ id: string; name: string; count: number }>;
     }
 
-    const facetGroups = searchResult.facetValues.reduce((acc: Record<string, FacetGroup>, item) => {
+    const facetGroups: Record<string, FacetGroup> = searchResult.facetValues.reduce((acc: Record<string, FacetGroup>, item: any) => {
         const facetName = item.facetValue.facet.name;
         if (!acc[facetName]) {
             acc[facetName] = {

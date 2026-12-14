@@ -164,7 +164,9 @@ export class NotificationsService {
                 for (const s of adminPushSubs) {
                     if (s?.userId) adminUserIds.add(s.userId.toString());
                 }
-            } catch (_) {}
+            } catch (err) {
+                Logger.warn(`Failed to query admin push subscriptions: ${err instanceof Error ? err.message : String(err)}`, 'NotificationsService');
+            }
 
             // Fallback: if no admin IDs found, at least notify active user if in admin context
             if (adminUserIds.size === 0 && ctx.activeUserId) {

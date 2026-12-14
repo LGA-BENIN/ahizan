@@ -166,6 +166,17 @@ export function ProductInfo({product, searchParams, config, whatsappNumber, allO
 
         if (targetVariantId) {
             setSelectedVariantId(targetVariantId);
+            const targetV = allApprovedVariants.find((v) => String(v.id) === String(targetVariantId));
+            if (targetV && targetV.options && targetV.options.length > 0) {
+                const nextOpts: Record<string, string> = {};
+                targetV.options.forEach((opt: any) => {
+                    const gId = opt.groupId || opt.group?.id;
+                    if (gId) nextOpts[gId] = opt.id;
+                });
+                if (Object.keys(nextOpts).length > 0) {
+                    setSelectedOptions(nextOpts);
+                }
+            }
         }
     };
 
@@ -330,11 +341,21 @@ export function ProductInfo({product, searchParams, config, whatsappNumber, allO
         if (product.optionGroups && product.optionGroups.length > 0) {
             const selectedOptionIds = Object.values(selectedOptions).map(String);
             if (selectedOptionIds.length > 0) {
-                const found = allApprovedVariants.find((variant) => {
+                const matchingVariants = allApprovedVariants.filter((variant) => {
                     const variantOptionIds = (variant.options || []).map((opt: any) => String(opt.id));
                     return selectedOptionIds.every((optId) => variantOptionIds.includes(optId));
                 });
-                if (found) return found;
+                if (matchingVariants.length > 0) {
+                    if (selectedVendorId) {
+                        const vendorMatch = matchingVariants.find((v) =>
+                            (sellerOffers || []).some(
+                                (o) => String(o.productVariant?.id) === String(v.id) && String(o.vendor?.id) === String(selectedVendorId)
+                            )
+                        );
+                        if (vendorMatch) return vendorMatch;
+                    }
+                    return matchingVariants[0];
+                }
             }
         }
 

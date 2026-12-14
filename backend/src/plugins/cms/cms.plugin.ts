@@ -1,4 +1,7 @@
 import { PluginCommonModule, VendurePlugin, RequestContext, ChannelService } from '@vendure/core';
+import { manageCMSPermission } from './cms.permissions';
+
+export { manageCMSPermission };
 import { OnApplicationBootstrap, NestModule, MiddlewareConsumer } from '@nestjs/common';
 import * as path from 'path';
 import { Page } from './entities/page.entity';
@@ -54,6 +57,15 @@ import { AssetDownloadController } from './api/asset-download.controller';
     },
     dashboard: './dashboard',
     compatibility: '^3.0.0',
+    configuration: config => {
+        if (!config.authOptions.customPermissions) {
+            config.authOptions.customPermissions = [];
+        }
+        if (!config.authOptions.customPermissions.some((p: any) => p.name === 'ManageCMS')) {
+            config.authOptions.customPermissions.push(manageCMSPermission);
+        }
+        return config;
+    },
 })
 export class CMSPlugin implements OnApplicationBootstrap, NestModule {
     static cmsServiceInstance: CMSService;

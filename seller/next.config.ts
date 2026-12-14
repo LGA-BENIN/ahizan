@@ -8,6 +8,7 @@ const withSerwist = withSerwistInit({
 });
 
 const nextConfig: NextConfig = {
+    output: 'standalone',
     cacheComponents: false,
     devIndicators: false,
     allowedDevOrigins: ['seller.ahizan.com'],
@@ -52,9 +53,6 @@ const nextConfig: NextConfig = {
             bodySizeLimit: '50mb',
             allowedOrigins: ['seller.ahizan.com', 'localhost:3000'],
         },
-    },
-    typescript: {
-        ignoreBuildErrors: true,
     },
     turbopack: {
         root: __dirname,

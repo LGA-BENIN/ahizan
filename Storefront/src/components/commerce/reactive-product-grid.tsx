@@ -17,6 +17,9 @@ interface ReactiveProductGridProps {
     minPrice?: number;
     maxPrice?: number;
     initialLocation?: any;
+    pageType?: DisplayEngineContext['pageType'];
+    serverTotalItems?: number;
+    serverPaginated?: boolean;
 }
 
 export function ReactiveProductGrid({
@@ -28,6 +31,9 @@ export function ReactiveProductGrid({
     minPrice,
     maxPrice,
     initialLocation,
+    pageType = 'COLLECTION',
+    serverTotalItems,
+    serverPaginated = false,
 }: ReactiveProductGridProps) {
     const { selectedLocation } = useLocation();
     const [activeLocation, setActiveLocation] = useState<any>(selectedLocation || initialLocation);
@@ -56,15 +62,15 @@ export function ReactiveProductGrid({
     // Live re-score items whenever selectedLocation changes on client
     const items = useMemo(() => {
         const displayContext: DisplayEngineContext = {
-            pageType: 'COLLECTION',
+            pageType,
             userLocation: activeLocation,
             userLat: activeLocation?.latitude ? Number(activeLocation.latitude) : undefined,
             userLon: activeLocation?.longitude ? Number(activeLocation.longitude) : undefined,
             marketId: activeLocation?.marketId ? String(activeLocation.marketId) : undefined,
             locationId: activeLocation?.geoZoneId || activeLocation?.id ? String(activeLocation.geoZoneId || activeLocation.id) : undefined,
             communeName: activeLocation?.commune || activeLocation?.name,
-            maxVariantsPerCentralProduct: config?.maxVariantsPerCentralProduct || 2,
-            maxItemsPerVendor: config?.maxItemsPerVendor || 4,
+            maxVariantsPerCentralProduct: config?.maxVariantsPerCentralProduct || (pageType === 'SEARCH' ? 10 : 2),
+            maxItemsPerVendor: config?.maxItemsPerVendor || (pageType === 'SEARCH' ? 10 : 4),
             boostCertifiedVendors: true,
         };
 
@@ -80,10 +86,20 @@ export function ReactiveProductGrid({
         }
 
         return resolved;
-    }, [initialItems, activeLocation, config, minPrice, maxPrice]);
+    }, [initialItems, activeLocation, config, minPrice, maxPrice, pageType]);
 
-    const totalItems = items.length;
+    const totalItems = serverPaginated && serverTotalItems !== undefined
+        ? serverTotalItems
+        : items.length;
     const totalPages = Math.ceil(totalItems / take);
+
+    const pagedItems = useMemo(() => {
+        if (serverPaginated) {
+            return items;
+        }
+        const start = (currentPage - 1) * take;
+        return items.slice(start, start + take);
+    }, [items, currentPage, take, serverPaginated]);
 
     if (!items.length) {
         return (
@@ -102,11 +118,6 @@ export function ReactiveProductGrid({
         4: 'grid-cols-2 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4',
         5: 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5',
     }[columns as 2 | 3 | 4 | 5] || 'grid-cols-2 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4';
-
-    const pagedItems = useMemo(() => {
-        const start = (currentPage - 1) * take;
-        return items.slice(start, start + take);
-    }, [items, currentPage, take]);
 
     return (
         <div className="space-y-8">

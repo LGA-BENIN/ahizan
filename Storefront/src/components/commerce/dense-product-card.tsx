@@ -114,7 +114,7 @@ export function DenseProductCard({
         || product.productAsset?.preview 
         || null;
     const resolvedAsset = getAssetUrl(rawAsset);
-    const imageUrl = (resolvedAsset && !resolvedAsset.includes('whatsapp-image')) ? resolvedAsset : null;
+    const imageUrl = resolvedAsset || null;
     const pName = product.productName || product.name || "Produit";
     const vName = product.productVariantName || "";
 

@@ -4,6 +4,7 @@ import { Allow, Permission, Ctx, RequestContext, TransactionalConnection, User, 
 import { BrevoSmsService } from './brevo-sms.service';
 import { BrevoSettings } from './entities/brevo-settings.entity';
 import { Vendor } from '../multivendor/entities/vendor.entity';
+import { manageNotificationsPermission } from './notifications.permissions';
 
 // ─── GraphQL Schema Extension ────────────────────────────────────────────────
 
@@ -166,19 +167,19 @@ export class NotificationsAdminResolver {
     ) { }
 
     @Query()
-    @Allow(Permission.Public)
+    @Allow(manageNotificationsPermission.Permission, Permission.UpdateSettings)
     async brevoSettings(@Ctx() ctx: RequestContext): Promise<BrevoSettings | null> {
         return this.smsService.getSettings();
     }
 
     @Query()
-    @Allow(Permission.Authenticated, Permission.Public)
+    @Allow(manageNotificationsPermission.Permission, Permission.UpdateSettings)
     async notificationStats(@Ctx() ctx: RequestContext) {
         return this.notificationsService.getStats(ctx);
     }
 
     @Query()
-    @Allow(Permission.Authenticated, Permission.Public)
+    @Allow(manageNotificationsPermission.Permission, Permission.UpdateSettings)
     async notificationLogs(
         @Ctx() ctx: RequestContext,
         @Args('options') options?: { skip?: number; take?: number },
@@ -200,7 +201,7 @@ export class NotificationsAdminResolver {
     }
 
     @Query()
-    @Allow(Permission.Authenticated)
+    @Allow(manageNotificationsPermission.Permission, Permission.UpdateSettings)
     async searchUsers(
         @Ctx() ctx: RequestContext,
         @Args('emailQuery') emailQuery?: string,
@@ -211,7 +212,7 @@ export class NotificationsAdminResolver {
     }
 
     @Mutation()
-    @Allow(Permission.Public)
+    @Allow(manageNotificationsPermission.Permission, Permission.UpdateSettings)
     async updateBrevoSettings(
         @Ctx() ctx: RequestContext,
         @Args('input') input: Partial<BrevoSettings>,
@@ -220,7 +221,7 @@ export class NotificationsAdminResolver {
     }
 
     @Mutation()
-    @Allow(Permission.Authenticated, Permission.Public)
+    @Allow(manageNotificationsPermission.Permission, Permission.UpdateSettings)
     async markNotificationsAsRead(
         @Ctx() ctx: RequestContext,
         @Args('ids') ids?: string[],
@@ -229,7 +230,7 @@ export class NotificationsAdminResolver {
     }
 
     @Mutation()
-    @Allow(Permission.Authenticated)
+    @Allow(manageNotificationsPermission.Permission, Permission.UpdateSettings)
     async sendNotificationToUser(
         @Ctx() ctx: RequestContext,
         @Args('userId') userId: string,
@@ -252,7 +253,7 @@ export class NotificationsAdminResolver {
     }
 
     @Mutation()
-    @Allow(Permission.Authenticated)
+    @Allow(manageNotificationsPermission.Permission, Permission.UpdateSettings)
     async sendBroadcastNotification(
         @Ctx() ctx: RequestContext,
         @Args('userIds') userIds: string[],
@@ -291,6 +292,7 @@ export class NotificationsAdminResolver {
     }
 
     @Query()
+    @Allow(Permission.Authenticated)
     async vapidPublicKey(): Promise<string> {
         return process.env.VAPID_PUBLIC_KEY || '';
     }
@@ -328,7 +330,7 @@ export class NotificationsAdminResolver {
     }
 
     @Mutation()
-    @Allow(Permission.Authenticated)
+    @Allow(manageNotificationsPermission.Permission, Permission.UpdateSettings)
     async testSmtpConnection(
         @Ctx() ctx: RequestContext,
         @Args('email') email: string,
@@ -347,7 +349,7 @@ export class NotificationsAdminResolver {
     }
 
     @Mutation()
-    @Allow(Permission.Authenticated)
+    @Allow(manageNotificationsPermission.Permission, Permission.UpdateSettings)
     async testSmtpConnectionDirect(
         @Ctx() ctx: RequestContext,
         @Args('email') email: string,
@@ -383,7 +385,7 @@ export class NotificationsAdminResolver {
     }
 
     @Query()
-    @Allow(Permission.Authenticated)
+    @Allow(manageNotificationsPermission.Permission, Permission.UpdateSettings)
     async availableRecipientEmails(
         @Ctx() ctx: RequestContext,
         @Args('target') target: string,
@@ -426,7 +428,7 @@ export class NotificationsAdminResolver {
     }
 
     @Mutation()
-    @Allow(Permission.Authenticated)
+    @Allow(manageNotificationsPermission.Permission, Permission.UpdateSettings)
     async sendBulkEmail(
         @Ctx() ctx: RequestContext,
         @Args('target') target: string,

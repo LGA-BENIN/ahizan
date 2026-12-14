@@ -14,7 +14,7 @@ export async function NavbarCollections() {
     return (
         <NavigationMenu>
             <NavigationMenuList>
-                {collections.map((collection) => (
+                {collections.map((collection: any) => (
                     <NavigationMenuItem key={collection.slug}>
                         <NavbarLink href={`/collection/${collection.slug}`}>
                             {collection.name}

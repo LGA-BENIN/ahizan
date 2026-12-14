@@ -426,7 +426,9 @@ export class NotificationEventSubscriber implements OnApplicationBootstrap {
                             if (dupCheck && parseInt(dupCheck[0]?.count, 10) > 0) {
                                 shouldNotifyBuyer = false;
                             }
-                        } catch (dupErr) {}
+                        } catch (dupErr) {
+                            Logger.warn(`Buyer duplicate notification check failed: ${dupErr instanceof Error ? dupErr.message : String(dupErr)}`, 'NotificationEventSubscriber');
+                        }
                     }
 
                     if (shouldNotifyBuyer && settings?.channelsConfig) {
@@ -514,7 +516,9 @@ export class NotificationEventSubscriber implements OnApplicationBootstrap {
                             if (adminDup && parseInt(adminDup[0]?.count, 10) > 0) {
                                 shouldNotifyAdmin = false;
                             }
-                        } catch (_) {}
+                        } catch (dupErr) {
+                            Logger.warn(`Admin duplicate notification check failed: ${dupErr instanceof Error ? dupErr.message : String(dupErr)}`, 'NotificationEventSubscriber');
+                        }
                     }
 
                     if (shouldNotifyAdmin) {
@@ -620,7 +624,7 @@ export class NotificationEventSubscriber implements OnApplicationBootstrap {
                                   AND v.id IS NOT NULL
                             `, [order.id]);
                         } catch (err2: any) {
-                            console.error('[notification-event.subscriber] Failed to fetch vendorRows:', err2?.message || err2);
+                            Logger.error(`Failed to fetch vendorRows: ${err2?.message || err2}`, 'NotificationEventSubscriber', err2?.stack);
                         }
                     }
 
@@ -638,7 +642,9 @@ export class NotificationEventSubscriber implements OnApplicationBootstrap {
                                 if (vDup && parseInt(vDup[0]?.count, 10) > 0) {
                                     continue;
                                 }
-                            } catch (_) {}
+                            } catch (dupErr) {
+                                Logger.warn(`Vendor duplicate notification check failed: ${dupErr instanceof Error ? dupErr.message : String(dupErr)}`, 'NotificationEventSubscriber');
+                            }
                         }
 
                         // Extract items specific to this vendor
@@ -685,7 +691,7 @@ export class NotificationEventSubscriber implements OnApplicationBootstrap {
                                       AND v.id = $2
                                 `, [order.id, v.vendor_id]);
                             } catch (errItem2: any) {
-                                console.error('[notification-event.subscriber] Failed to fetch vendorItems:', errItem2?.message || errItem2);
+                                Logger.error(`Failed to fetch vendorItems: ${errItem2?.message || errItem2}`, 'NotificationEventSubscriber', errItem2?.stack);
                             }
                         }
 
@@ -1269,7 +1275,9 @@ export class NotificationEventSubscriber implements OnApplicationBootstrap {
                     WHERE p.id = $1 OR pv."productId" = $1
                     LIMIT 1
                 `, [product.id]);
-            } catch (queryErr) {}
+            } catch (queryErr) {
+                Logger.warn(`Product vendor query failed for product ${product.id}: ${queryErr instanceof Error ? queryErr.message : String(queryErr)}`, 'NotificationEventSubscriber');
+            }
 
             const v = vendorRows[0];
             if (!v) return;

@@ -192,6 +192,7 @@ interface GeneratedVariantRow {
     deliveryTimeValue: number;
     deliveryTimeUnit: string;
     condition: string;
+    rejectionReason?: string | null;
 }
 
 const CANONICAL_OPTION_GROUP_PRIORITY = [

@@ -4,7 +4,8 @@ import {
     RequestContext, 
     Product, 
     FacetValue,
-    FacetValueService
+    FacetValueService,
+    Logger,
 } from '@vendure/core';
 
 @Injectable()
@@ -105,7 +106,7 @@ export class AiNormalizerService {
 
         const savedProduct = await productRepo.save(product);
 
-        console.log(`[AiNormalizerService] Product ${productId} normalized. FQS score computed: ${fqsScore}/100.`);
+        Logger.info(`Product ${productId} normalized. FQS score computed: ${fqsScore}/100.`, 'AiNormalizerService');
 
         return savedProduct;
     }

@@ -2,12 +2,11 @@ import {ResultOf} from '@/graphql';
 import {ProductCard} from './product-card';
 import {Pagination} from '@/components/shared/pagination';
 import {SortDropdown} from './sort-dropdown';
-import {SearchProductsQuery} from "@/lib/vendure/queries";
 import {getActiveChannel} from '@/lib/vendure/actions';
 
 interface ProductGridProps {
     productDataPromise: Promise<{
-        data: ResultOf<typeof SearchProductsQuery>;
+        data: any;
         token?: string;
     }>;
     currentPage: number;
@@ -41,7 +40,7 @@ export async function ProductGrid({productDataPromise, currentPage, take}: Produ
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-                {searchResult.items.map((product, i) => (
+                {searchResult.items.map((product: any, i: number) => (
                     <ProductCard key={'product-grid-item' + i} product={product}/>
                 ))}
             </div>

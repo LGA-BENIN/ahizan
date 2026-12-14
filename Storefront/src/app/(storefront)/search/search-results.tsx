@@ -15,11 +15,26 @@ interface SearchResultsProps {
 export async function SearchResults({searchParams}: SearchResultsProps) {
     const searchParamsResolved = await searchParams;
     const page = getCurrentPage(searchParamsResolved);
-    const minPrice = searchParamsResolved.minPrice ? Number(searchParamsResolved.minPrice) : undefined;
-    const maxPrice = searchParamsResolved.maxPrice ? Number(searchParamsResolved.maxPrice) : undefined;
+
+    const rawMinPrice = typeof searchParamsResolved.minPrice === 'string' ? searchParamsResolved.minPrice.trim() : '';
+    const rawMaxPrice = typeof searchParamsResolved.maxPrice === 'string' ? searchParamsResolved.maxPrice.trim() : '';
+    const parsedMinPrice = rawMinPrice ? Number(rawMinPrice) : undefined;
+    const parsedMaxPrice = rawMaxPrice ? Number(rawMaxPrice) : undefined;
+    const minPrice = parsedMinPrice !== undefined && Number.isFinite(parsedMinPrice) ? parsedMinPrice : undefined;
+    const maxPrice = parsedMaxPrice !== undefined && Number.isFinite(parsedMaxPrice) ? parsedMaxPrice : undefined;
+    const hasPriceFilter = minPrice !== undefined || maxPrice !== undefined;
+
+    const searchInput = buildSearchInput({searchParams: searchParamsResolved});
+    const take = searchInput.take;
+
+    // Vendure SearchInput does not support minPrice/maxPrice; fetch a larger candidate pool for client-side price filtering & pagination
+    if (hasPriceFilter) {
+        searchInput.take = 100;
+        searchInput.skip = 0;
+    }
 
     const productDataPromise = query(SearchProductsQuery, {
-        input: buildSearchInput({searchParams: searchParamsResolved})
+        input: searchInput
     });
 
 
@@ -38,9 +53,11 @@ export async function SearchResults({searchParams}: SearchResultsProps) {
                     <ProductGrid 
                         productDataPromise={productDataPromise} 
                         currentPage={page} 
-                        take={12}
+                        take={take}
                         minPrice={minPrice}
                         maxPrice={maxPrice}
+                        pageType="SEARCH"
+                        serverPaginated={!hasPriceFilter}
                     />
                 </Suspense>
             </div>

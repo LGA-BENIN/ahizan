@@ -111,6 +111,9 @@ export class Vendor extends VendureEntity {
     @Column({ nullable: true })
     ifuNumber: string;
 
+    @Column({ type: 'varchar', default: 'PARTICULIER' })
+    taxRegime: 'PARTICULIER' | 'TPS' | 'REEL';
+
     @OneToOne(() => Asset, { nullable: true })
     @JoinColumn()
     ifuFile: Asset;

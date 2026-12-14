@@ -22,9 +22,11 @@ interface ProductGridProps {
     minPrice?: number;
     maxPrice?: number;
     userLocation?: any;
+    pageType?: DisplayEngineContext['pageType'];
+    serverPaginated?: boolean;
 }
 
-export async function ProductGrid({productData, productDataPromise, currentPage, take, columns = 4, config, minPrice, maxPrice, userLocation: userLocationProp}: ProductGridProps) {
+export async function ProductGrid({productData, productDataPromise, currentPage, take, columns = 4, config, minPrice, maxPrice, userLocation: userLocationProp, pageType = 'COLLECTION', serverPaginated}: ProductGridProps) {
     const channel = await getActiveChannel();
 
     const resolvedData = productData || (productDataPromise ? await productDataPromise : null);
@@ -42,20 +44,22 @@ export async function ProductGrid({productData, productDataPromise, currentPage,
     }
 
     const displayContext: DisplayEngineContext = {
-        pageType: 'COLLECTION',
+        pageType,
         userLocation,
         userLat: userLocation?.latitude ? Number(userLocation.latitude) : undefined,
         userLon: userLocation?.longitude ? Number(userLocation.longitude) : undefined,
         marketId: userLocation?.marketId ? String(userLocation.marketId) : undefined,
         locationId: userLocation?.geoZoneId || userLocation?.id ? String(userLocation.geoZoneId || userLocation.id) : undefined,
         communeName: userLocation?.commune || userLocation?.name,
-        maxVariantsPerCentralProduct: config?.maxVariantsPerCentralProduct || 2,
-        maxItemsPerVendor: config?.maxItemsPerVendor || 4, // Diversity policy to prevent single vendor dominance
+        maxVariantsPerCentralProduct: config?.maxVariantsPerCentralProduct || (pageType === 'SEARCH' ? 10 : 2),
+        maxItemsPerVendor: config?.maxItemsPerVendor || (pageType === 'SEARCH' ? 10 : 4), // Diversity policy to prevent single vendor dominance
         boostCertifiedVendors: true,
     };
 
     const searchResult = resolvedData.data.search;
     const rawItems = searchResult.items || [];
+    const serverTotalItems = searchResult.totalItems ?? rawItems.length;
+    const isServerPaginated = serverPaginated ?? (pageType === 'SEARCH' && minPrice === undefined && maxPrice === undefined);
     const expandedItems = await expandProductsWithSellerOffers(rawItems, displayContext);
 
     return (
@@ -68,6 +72,9 @@ export async function ProductGrid({productData, productDataPromise, currentPage,
             minPrice={minPrice}
             maxPrice={maxPrice}
             initialLocation={userLocation}
+            pageType={pageType}
+            serverTotalItems={serverTotalItems}
+            serverPaginated={isServerPaginated}
         />
     );
 }

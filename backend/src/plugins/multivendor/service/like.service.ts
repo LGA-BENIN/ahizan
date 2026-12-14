@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { TransactionalConnection, RequestContext, Customer, Product, ID, TranslatorService } from '@vendure/core';
+import { TransactionalConnection, RequestContext, Customer, Product, ID, TranslatorService, Logger } from '@vendure/core';
 import { VendorLike } from '../entities/vendor-like.entity';
 import { ProductLike } from '../entities/product-like.entity';
 import { Vendor } from '../entities/vendor.entity';
@@ -73,10 +73,10 @@ export class LikeService {
                         actionUrl: '/dashboard/products',
                         channels: ['IN_APP', 'PUSH'],
                         targetRole: 'VENDOR',
-                    }).catch(e => console.warn('[LikeService] Product like notification error:', e));
+                    }).catch(e => Logger.warn(`Product like notification error: ${e instanceof Error ? e.message : String(e)}`, 'LikeService'));
                 }
             } catch (notifErr) {
-                console.warn('[LikeService] Failed to dispatch product like notification:', notifErr);
+                Logger.warn(`Failed to dispatch product like notification: ${notifErr instanceof Error ? notifErr.message : String(notifErr)}`, 'LikeService');
             }
 
             return true;
@@ -135,10 +135,10 @@ export class LikeService {
                         actionUrl: '/dashboard/likes',
                         channels: ['IN_APP', 'PUSH'],
                         targetRole: 'VENDOR',
-                    }).catch(e => console.warn('[LikeService] Vendor follow notification error:', e));
+                    }).catch(e => Logger.warn(`Vendor follow notification error: ${e instanceof Error ? e.message : String(e)}`, 'LikeService'));
                 }
             } catch (notifErr) {
-                console.warn('[LikeService] Failed to dispatch vendor follow notification:', notifErr);
+                Logger.warn(`Failed to dispatch vendor follow notification: ${notifErr instanceof Error ? notifErr.message : String(notifErr)}`, 'LikeService');
             }
 
             return true;

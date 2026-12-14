@@ -36,6 +36,7 @@ import {
     StockLocationService,
     Fulfillment,
     FulfillmentStateTransitionEvent,
+    Logger,
 } from '@vendure/core';
 import { Vendor, VendorStatus } from '../entities/vendor.entity';
 import { SellerOffer, ProductCondition, DeliveryTimeUnit } from '../entities/seller-offer.entity';
@@ -88,7 +89,8 @@ export class VendorService implements OnApplicationBootstrap {
         longitude?: number,
         marketId?: string,
         locationId?: string,
-        radiusKm?: number
+        radiusKm?: number,
+        search?: string,
     ): Promise<PaginatedList<Vendor>> {
         const useSpatialSorting = latitude !== undefined || longitude !== undefined || marketId !== undefined || locationId !== undefined;
 
@@ -103,6 +105,14 @@ export class VendorService implements OnApplicationBootstrap {
             ctx,
             relations: ['logo', 'coverImage'],
         });
+
+        if (search && search.trim().length > 0) {
+            const term = `%${search.trim()}%`;
+            qb.andWhere(
+                '(vendor.name ILIKE :globalSearch OR vendor.email ILIKE :globalSearch OR vendor."phoneNumber" ILIKE :globalSearch OR vendor.zone ILIKE :globalSearch)',
+                { globalSearch: term }
+            );
+        }
 
         const [items, totalItems] = await qb.getManyAndCount();
 
@@ -140,7 +150,9 @@ export class VendorService implements OnApplicationBootstrap {
                     }
                 }
                 this.marketCoordsCache = { data: marketCoordsMap, expiresAt: now + 300000 };
-            } catch (e) {}
+            } catch (e) {
+                Logger.warn(`Non-fatal error: ${e instanceof Error ? e.message : String(e)}`, 'VendorService');
+            }
         }
 
         let zoneCoordsMap = this.zoneCoordsCache?.data;
@@ -156,7 +168,9 @@ export class VendorService implements OnApplicationBootstrap {
                     }
                 }
                 this.zoneCoordsCache = { data: zoneCoordsMap, expiresAt: now + 300000 };
-            } catch (e) {}
+            } catch (e) {
+                Logger.warn(`Non-fatal error: ${e instanceof Error ? e.message : String(e)}`, 'VendorService');
+            }
         }
 
         const getVendorCoords = (v: Vendor): { lat: number; lng: number } | null => {
@@ -228,7 +242,7 @@ export class VendorService implements OnApplicationBootstrap {
                     zoneMarkets.forEach((m: any) => matchingMarketIds.add(m.id.toString()));
                 }
             } catch (e) {
-                // Fallback to direct match
+                Logger.warn(`Non-fatal error: ${e instanceof Error ? e.message : String(e)}`, 'VendorService');
             }
         }
 
@@ -338,7 +352,7 @@ export class VendorService implements OnApplicationBootstrap {
     async createVendorShellForExistingUser(ctx: RequestContext, userId: string): Promise<Vendor> {
         const existing = await this.findByUserId(ctx, userId);
         if (existing) {
-            console.log(`createVendorShellForExistingUser: Vendor profile already exists for user ${userId} (Vendor ID: ${existing.id})`);
+            Logger.info(`createVendorShellForExistingUser: Vendor profile already exists for user ${userId} (Vendor ID: ${existing.id})`, 'VendorService');
             return existing;
         }
 
@@ -406,7 +420,7 @@ export class VendorService implements OnApplicationBootstrap {
             totalItems = allIds.length;
             orderIds = allIds.slice(skip, skip + take);
         } catch (err) {
-            console.error('[findOrdersForVendor] Raw SQL query error:', err);
+            Logger.error(`${'[findOrdersForVendor] Raw SQL query error:'} ${err instanceof Error ? err.message : String(err)}`, 'VendorService', err instanceof Error ? err.stack : undefined);
         }
 
         if (orderIds.length === 0) {
@@ -452,7 +466,7 @@ export class VendorService implements OnApplicationBootstrap {
                 WHERE ol."orderId" = ANY($1::int[])
             `, [orderIds.map(id => Number(id))]);
         } catch (e) {
-            console.error('[findOrdersForVendor] Raw line mapping error:', e);
+            Logger.error(`${'[findOrdersForVendor] Raw line mapping error:'} ${e instanceof Error ? e.message : String(e)}`, 'VendorService', e instanceof Error ? e.stack : undefined);
         }
 
         const lineMap = new Map<string, any>();
@@ -467,7 +481,9 @@ export class VendorService implements OnApplicationBootstrap {
                 if (order.customFields?.vendorStatuses) {
                     vMap = JSON.parse(order.customFields.vendorStatuses);
                 }
-            } catch (e) {}
+            } catch (e) {
+                Logger.warn(`Non-fatal error: ${e instanceof Error ? e.message : String(e)}`, 'VendorService');
+            }
 
             const vendorSpecific = vMap[String(vendorId)];
 
@@ -603,7 +619,7 @@ export class VendorService implements OnApplicationBootstrap {
                 WHERE ol."orderId" = $1::int
             `, [Number(orderId)]);
         } catch (e) {
-            console.error('[findOrderForVendor] Raw line mapping error:', e);
+            Logger.error(`${'[findOrderForVendor] Raw line mapping error:'} ${e instanceof Error ? e.message : String(e)}`, 'VendorService', e instanceof Error ? e.stack : undefined);
         }
 
         const lineMap = new Map<string, any>();
@@ -643,7 +659,9 @@ export class VendorService implements OnApplicationBootstrap {
             if ((order.customFields as any)?.vendorStatuses) {
                 vMap = JSON.parse((order.customFields as any).vendorStatuses);
             }
-        } catch (e) {}
+        } catch (e) {
+            Logger.warn(`Non-fatal error: ${e instanceof Error ? e.message : String(e)}`, 'VendorService');
+        }
 
         const vendorSpecific = vMap[String(vendorId)];
 
@@ -756,7 +774,9 @@ export class VendorService implements OnApplicationBootstrap {
             if (settings && typeof settings.defaultCommissionRate === 'number') {
                 defaultCommissionRate = settings.defaultCommissionRate;
             }
-        } catch (e) {}
+        } catch (e) {
+            Logger.warn(`Non-fatal error: ${e instanceof Error ? e.message : String(e)}`, 'VendorService');
+        }
 
         // Fetch all lines belonging to this vendor across valid paid/settled aggregate orders
         let lineRows: any[] = [];
@@ -790,7 +810,7 @@ export class VendorService implements OnApplicationBootstrap {
                 ORDER BY o.id DESC
             `, [numericVendorId, vendorChannelId]);
         } catch (err: any) {
-            console.error('[getVendorWalletStats] Error querying vendor order lines:', err);
+            Logger.error(`${'[getVendorWalletStats] Error querying vendor order lines:'} ${err instanceof Error ? err.message : String(err)}`, 'VendorService', err instanceof Error ? err.stack : undefined);
             lineRows = [];
         }
 
@@ -821,7 +841,9 @@ export class VendorService implements OnApplicationBootstrap {
                         ? JSON.parse(row.vendor_statuses)
                         : row.vendor_statuses;
                 }
-            } catch (e) {}
+            } catch (e) {
+                Logger.warn(`Non-fatal error: ${e instanceof Error ? e.message : String(e)}`, 'VendorService');
+            }
 
             const vendorSpecific = vMap[String(numericVendorId)];
             const status = vendorSpecific?.paymentStatus || row.global_payment_status || 'PENDING';
@@ -888,7 +910,9 @@ export class VendorService implements OnApplicationBootstrap {
                     ? JSON.parse(rawOrder[0].customFieldsVendorstatuses)
                     : rawOrder[0].customFieldsVendorstatuses;
             }
-        } catch (e) {}
+        } catch (e) {
+            Logger.warn(`Non-fatal error: ${e instanceof Error ? e.message : String(e)}`, 'VendorService');
+        }
 
         const currentAdminStatus = rawOrder[0].customFieldsAdminstatus || '';
         const currentNativeState = rawOrder[0].state || '';
@@ -996,7 +1020,7 @@ export class VendorService implements OnApplicationBootstrap {
                 [aggregateSellerStatus, aggregateAdminStatus, JSON.stringify(vMap), Number(orderId)]
             );
         } catch (e) {
-            console.error('[updateVendorOrderStatus] Failed to update order customFields:', e);
+            Logger.error(`${'[updateVendorOrderStatus] Failed to update order customFields:'} ${e instanceof Error ? e.message : String(e)}`, 'VendorService', e instanceof Error ? e.stack : undefined);
         }
 
         // Cascade the status down to the vendor's lines if requested (only when vendorId is specified)
@@ -1032,7 +1056,7 @@ export class VendorService implements OnApplicationBootstrap {
                     }
                 }
             } catch (err3) {
-                console.error('[updateVendorOrderStatus] Failed to cascade sellerStatus to lines:', err3);
+                Logger.error(`${'[updateVendorOrderStatus] Failed to cascade sellerStatus to lines:'} ${err3 instanceof Error ? err3.message : String(err3)}`, 'VendorService', err3 instanceof Error ? err3.stack : undefined);
             }
         }
 
@@ -1075,7 +1099,7 @@ export class VendorService implements OnApplicationBootstrap {
                     }
                 }
             } catch (notifErr) {
-                console.error('[updateVendorOrderStatus] Failed to send ready_for_pickup notification:', notifErr);
+                Logger.error(`${'[updateVendorOrderStatus] Failed to send ready_for_pickup notification:'} ${notifErr instanceof Error ? notifErr.message : String(notifErr)}`, 'VendorService', notifErr instanceof Error ? notifErr.stack : undefined);
             }
         }
 
@@ -1089,7 +1113,7 @@ export class VendorService implements OnApplicationBootstrap {
                 await this.orderService.transitionToState(ctx, orderId, 'Cancelled').catch(() => null);
             }
         } catch (stateErr) {
-            console.error('[updateVendorOrderStatus] Native transition error:', stateErr);
+            Logger.error(`${'[updateVendorOrderStatus] Native transition error:'} ${stateErr instanceof Error ? stateErr.message : String(stateErr)}`, 'VendorService', stateErr instanceof Error ? stateErr.stack : undefined);
         }
 
         return true;
@@ -1189,7 +1213,7 @@ export class VendorService implements OnApplicationBootstrap {
                 }
             }
         } catch (lineNotifErr) {
-            console.error('[updateVendorOrderLineStatus] Line notification error:', lineNotifErr);
+            Logger.error(`${'[updateVendorOrderLineStatus] Line notification error:'} ${lineNotifErr instanceof Error ? lineNotifErr.message : String(lineNotifErr)}`, 'VendorService', lineNotifErr instanceof Error ? lineNotifErr.stack : undefined);
         }
 
         // 5. Check all lines for this vendor in the order to aggregate the vendor suborder status
@@ -1270,7 +1294,9 @@ export class VendorService implements OnApplicationBootstrap {
                 if (vsStr) {
                     vMap = typeof vsStr === 'string' ? JSON.parse(vsStr) : vsStr;
                 }
-            } catch (e) {}
+            } catch (e) {
+                Logger.warn(`Non-fatal error: ${e instanceof Error ? e.message : String(e)}`, 'VendorService');
+            }
 
             delete vMap[String(cancelledVendorId)];
 
@@ -1308,12 +1334,12 @@ export class VendorService implements OnApplicationBootstrap {
                     [newSubtotal, shippingFee, aggregateSellerStatus, aggregateAdminStatus, JSON.stringify(vMap), orderId]
                 );
             } catch (err2) {
-                console.error('[acceptOrderWithoutCancelledVendor] Error updating order:', err2);
+                Logger.error(`${'[acceptOrderWithoutCancelledVendor] Error updating order:'} ${err2 instanceof Error ? err2.message : String(err2)}`, 'VendorService', err2 instanceof Error ? err2.stack : undefined);
             }
 
             return true;
         } catch (e) {
-            console.error('[acceptOrderWithoutCancelledVendor] Error:', e);
+            Logger.error(`${'[acceptOrderWithoutCancelledVendor] Error:'} ${e instanceof Error ? e.message : String(e)}`, 'VendorService', e instanceof Error ? e.stack : undefined);
             throw e;
         }
     }
@@ -1339,7 +1365,9 @@ export class VendorService implements OnApplicationBootstrap {
                 if (vsStr) {
                     vMap = typeof vsStr === 'string' ? JSON.parse(vsStr) : vsStr;
                 }
-            } catch (e) {}
+            } catch (e) {
+                Logger.warn(`Non-fatal error: ${e instanceof Error ? e.message : String(e)}`, 'VendorService');
+            }
 
             const refusedVendorIds = Object.keys(vMap).filter(id => vMap[id]?.sellerStatus === 'refused' || vMap[id]?.sellerStatus === 'reassigning');
 
@@ -1371,7 +1399,9 @@ export class VendorService implements OnApplicationBootstrap {
             for (const line of linesToDelete) {
                 try {
                     await this.connection.rawConnection.query(`UPDATE stock_movement SET "orderLineId" = NULL WHERE "orderLineId" = $1`, [line.id]);
-                } catch (se) {}
+                } catch (se) {
+                    Logger.warn(`Non-fatal error: ${se instanceof Error ? se.message : String(se)}`, 'VendorService');
+                }
                 await this.connection.rawConnection.query(
                     `UPDATE order_line 
                      SET "customFieldsSellerstatus" = 'cancelled', 
@@ -1402,7 +1432,7 @@ export class VendorService implements OnApplicationBootstrap {
             // If 0 lines remain, cancel the entire order via native transition
             if (!remainingLines || remainingLines.length === 0) {
                 await this.orderService.transitionToState(ctx, orderId, 'Cancelled').catch(err => {
-                    console.warn('[continueOrderWithoutReassignedItems] Cancel transition warning:', err?.message || err);
+                    Logger.warn(`${'[continueOrderWithoutReassignedItems] Cancel transition warning:'} ${err?.message || err instanceof Error ? err?.message || err.message : String(err?.message || err)}`, 'VendorService');
                 });
                 await this.connection.rawConnection.query(
                     `UPDATE "order" 
@@ -1474,7 +1504,9 @@ export class VendorService implements OnApplicationBootstrap {
                     try {
                         const addrDataStr = order.shippingAddress;
                         fullOrder.shippingAddress = typeof addrDataStr === 'string' ? JSON.parse(addrDataStr) : addrDataStr;
-                    } catch (e) {}
+                    } catch (e) {
+                        Logger.warn(`Non-fatal error: ${e instanceof Error ? e.message : String(e)}`, 'VendorService');
+                    }
                 }
                 const geoEngineShippingCalculator = require('../../geo-engine/shipping/geo-engine-shipping.calculator').geoEngineShippingCalculator;
                 try {
@@ -1483,7 +1515,7 @@ export class VendorService implements OnApplicationBootstrap {
                         shippingFee = result.priceWithTax;
                     }
                 } catch (calcErr) {
-                    console.error('[continueOrderWithoutReassignedItems] Geo shipping calc failed, fallback to 500:', calcErr);
+                    Logger.error(`${'[continueOrderWithoutReassignedItems] Geo shipping calc failed, fallback to 500:'} ${calcErr instanceof Error ? calcErr.message : String(calcErr)}`, 'VendorService', calcErr instanceof Error ? calcErr.stack : undefined);
                 }
             }
 
@@ -1507,7 +1539,7 @@ export class VendorService implements OnApplicationBootstrap {
                     [newSubtotal, shippingFee, newTotal, newTotalQuantity, aggregateSellerStatus, aggregateAdminStatus, JSON.stringify(vMap), orderId]
                 );
             } catch (err2) {
-                console.error('[continueOrderWithoutReassignedItems] Error updating order:', err2);
+                Logger.error(`${'[continueOrderWithoutReassignedItems] Error updating order:'} ${err2 instanceof Error ? err2.message : String(err2)}`, 'VendorService', err2 instanceof Error ? err2.stack : undefined);
             }
 
             // 6. Notify Super Admins
@@ -1525,12 +1557,12 @@ export class VendorService implements OnApplicationBootstrap {
                     channels: ['IN_APP', 'PUSH']
                 });
             } catch (notifErr) {
-                console.warn('[continueOrderWithoutReassignedItems] Admin notification error:', notifErr);
+                Logger.warn(`${'[continueOrderWithoutReassignedItems] Admin notification error:'} ${notifErr instanceof Error ? notifErr.message : String(notifErr)}`, 'VendorService');
             }
 
             return true;
         } catch (e) {
-            console.error('[continueOrderWithoutReassignedItems] Error:', e);
+            Logger.error(`${'[continueOrderWithoutReassignedItems] Error:'} ${e instanceof Error ? e.message : String(e)}`, 'VendorService', e instanceof Error ? e.stack : undefined);
             throw e;
         }
     }
@@ -1577,7 +1609,9 @@ export class VendorService implements OnApplicationBootstrap {
                 if (vsStr) {
                     vMap = typeof vsStr === 'string' ? JSON.parse(vsStr) : vsStr;
                 }
-            } catch (e) {}
+            } catch (e) {
+                Logger.warn(`Non-fatal error: ${e instanceof Error ? e.message : String(e)}`, 'VendorService');
+            }
 
             // Update vendor specific statuses
             if (vMap[String(oldVendorId)]) {
@@ -1613,7 +1647,9 @@ export class VendorService implements OnApplicationBootstrap {
                     try {
                         const addrDataStr = order.shippingAddress;
                         fullOrder.shippingAddress = typeof addrDataStr === 'string' ? JSON.parse(addrDataStr) : addrDataStr;
-                    } catch (e) {}
+                    } catch (e) {
+                        Logger.warn(`Non-fatal error: ${e instanceof Error ? e.message : String(e)}`, 'VendorService');
+                    }
                 }
                 const geoEngineShippingCalculator = require('../../geo-engine/shipping/geo-engine-shipping.calculator').geoEngineShippingCalculator;
                 try {
@@ -1622,7 +1658,7 @@ export class VendorService implements OnApplicationBootstrap {
                         shippingFee = result.priceWithTax;
                     }
                 } catch (calcErr) {
-                    console.error('[reassignVendorSubOrder] Geo shipping calc failed:', calcErr);
+                    Logger.error(`${'[reassignVendorSubOrder] Geo shipping calc failed:'} ${calcErr instanceof Error ? calcErr.message : String(calcErr)}`, 'VendorService', calcErr instanceof Error ? calcErr.stack : undefined);
                 }
             }
 
@@ -1641,7 +1677,7 @@ export class VendorService implements OnApplicationBootstrap {
                     [shippingFee, aggregateSellerStatus, JSON.stringify(vMap), orderId]
                 );
             } catch (err2) {
-                console.error('[reassignVendorSubOrder] Error updating order:', err2);
+                Logger.error(`${'[reassignVendorSubOrder] Error updating order:'} ${err2 instanceof Error ? err2.message : String(err2)}`, 'VendorService', err2 instanceof Error ? err2.stack : undefined);
             }
 
             // 6. Notify the new vendor
@@ -1662,12 +1698,12 @@ export class VendorService implements OnApplicationBootstrap {
                     });
                 }
             } catch (notifErr: any) {
-                console.error('[reassignVendorSubOrder] Failed to send notification to new vendor:', notifErr?.message || notifErr);
+                Logger.error(`${'[reassignVendorSubOrder] Failed to send notification to new vendor:'} ${notifErr?.message || notifErr instanceof Error ? notifErr?.message || notifErr.message : String(notifErr?.message || notifErr)}`, 'VendorService', notifErr?.message || notifErr instanceof Error ? notifErr?.message || notifErr.stack : undefined);
             }
 
             return true;
         } catch (e) {
-            console.error('[reassignVendorSubOrder] Error:', e);
+            Logger.error(`${'[reassignVendorSubOrder] Error:'} ${e instanceof Error ? e.message : String(e)}`, 'VendorService', e instanceof Error ? e.stack : undefined);
             throw e;
         }
     }
@@ -1721,7 +1757,7 @@ export class VendorService implements OnApplicationBootstrap {
                                 [targetProductId, opt.group.id]
                             );
                         } catch (err: any) {
-                            console.warn('[reassignVariantToProduct] Option group attachment note:', err?.message || err);
+                            Logger.warn(`${'[reassignVariantToProduct] Option group attachment note:'} ${err?.message || err instanceof Error ? err?.message || err.message : String(err?.message || err)}`, 'VendorService');
                         }
                     }
                 }
@@ -1737,7 +1773,9 @@ export class VendorService implements OnApplicationBootstrap {
                          VALUES ($1, $2) ON CONFLICT DO NOTHING`,
                         [variantId, chan.id]
                     );
-                } catch (_) {}
+                } catch (err) {
+                    Logger.warn(`Non-fatal error: ${err instanceof Error ? err.message : String(err)}`, 'VendorService');
+                }
             }
         }
         try {
@@ -1746,7 +1784,9 @@ export class VendorService implements OnApplicationBootstrap {
                  VALUES ($1, 1) ON CONFLICT DO NOTHING`,
                 [variantId]
             );
-        } catch (_) {}
+        } catch (err) {
+            Logger.warn(`Non-fatal error: ${err instanceof Error ? err.message : String(err)}`, 'VendorService');
+        }
 
         // Inherit all parent product collection associations
         try {
@@ -1759,7 +1799,9 @@ export class VendorService implements OnApplicationBootstrap {
                  ON CONFLICT DO NOTHING`,
                 [variantId, targetProductId]
             );
-        } catch (_) {}
+        } catch (err) {
+            Logger.warn(`Non-fatal error: ${err instanceof Error ? err.message : String(err)}`, 'VendorService');
+        }
 
         // Sync search_index_item real-time for this variant
         try {
@@ -1863,7 +1905,9 @@ export class VendorService implements OnApplicationBootstrap {
                 LEFT JOIN product_variant_price pvp ON pvp."variantId" = pv.id
                 WHERE sii."productVariantId" = $1;
             `, [variantId]);
-        } catch (_) {}
+        } catch (err) {
+            Logger.warn(`Non-fatal error: ${err instanceof Error ? err.message : String(err)}`, 'VendorService');
+        }
 
         // 5. Deactivate or soft-delete source vendor draft product if applicable
         const oldProductId = (variant.product as any)?.id;
@@ -1898,7 +1942,7 @@ export class VendorService implements OnApplicationBootstrap {
             relations: ['product', 'options', 'options.group', 'channels']
         });
 
-        console.log(`[reassignVariantToProduct] Successfully moved variant #${variantId} (${variant.sku}) from Product #${variant.productId} to Product #${targetProductId} (${targetProduct.name})`);
+        Logger.info(`[reassignVariantToProduct] Successfully moved variant #${variantId} (${variant.sku}) from Product #${variant.productId} to Product #${targetProductId} (${targetProduct.name})`, 'VendorService');
 
         return updatedVariant || variant;
     }
@@ -1978,7 +2022,9 @@ export class VendorService implements OnApplicationBootstrap {
                     `DELETE FROM product_collections_collection WHERE "productId" = $1`,
                     [productId]
                 );
-            } catch (_) {}
+            } catch (err) {
+                Logger.warn(`Non-fatal error: ${err instanceof Error ? err.message : String(err)}`, 'VendorService');
+            }
 
             // Try standard productService.softDelete or fallback to direct SQL soft-delete
             try {
@@ -1987,7 +2033,7 @@ export class VendorService implements OnApplicationBootstrap {
                     return { result: 'DELETED', message: 'Produit supprimé avec succès' };
                 }
             } catch (delErr: any) {
-                console.warn('[adminDeleteProduct] Native productService.softDelete note:', delErr?.message);
+                Logger.warn(`${'[adminDeleteProduct] Native productService.softDelete note:'} ${delErr?.message instanceof Error ? delErr?.message.message : String(delErr?.message)}`, 'VendorService');
             }
 
             // Fallback soft-delete
@@ -1998,7 +2044,7 @@ export class VendorService implements OnApplicationBootstrap {
 
             return { result: 'DELETED', message: 'Produit supprimé avec succès' };
         } catch (error: any) {
-            console.error('[adminDeleteProduct] Error deleting product:', error);
+            Logger.error(`${'[adminDeleteProduct] Error deleting product:'} ${error instanceof Error ? error.message : String(error)}`, 'VendorService', error instanceof Error ? error.stack : undefined);
             return { result: 'NOT_DELETED', message: error?.message || 'Erreur lors de la suppression' };
         }
     }
@@ -2049,10 +2095,10 @@ export class VendorService implements OnApplicationBootstrap {
                 }
             }
 
-            console.log(`[adminDeleteSellerOffer] Successfully deleted offer #${offerId}`);
+            Logger.info(`[adminDeleteSellerOffer] Successfully deleted offer #${offerId}`, 'VendorService');
             return true;
         } catch (error: any) {
-            console.error('[adminDeleteSellerOffer] Error deleting seller offer:', error);
+            Logger.error(`${'[adminDeleteSellerOffer] Error deleting seller offer:'} ${error instanceof Error ? error.message : String(error)}`, 'VendorService', error instanceof Error ? error.stack : undefined);
             throw error;
         }
     }
@@ -2129,12 +2175,14 @@ export class VendorService implements OnApplicationBootstrap {
             // Try native softDelete if available
             try {
                 await this.productVariantService.softDelete(adminCtx, variantId);
-            } catch (_) {}
+            } catch (err) {
+                Logger.warn(`Non-fatal error: ${err instanceof Error ? err.message : String(err)}`, 'VendorService');
+            }
 
-            console.log(`[adminDeleteProductVariant] Successfully deleted variant #${variantId}`);
+            Logger.info(`[adminDeleteProductVariant] Successfully deleted variant #${variantId}`, 'VendorService');
             return { result: 'DELETED', message: 'Déclinaison supprimée avec succès' };
         } catch (error: any) {
-            console.error('[adminDeleteProductVariant] Error deleting variant:', error);
+            Logger.error(`${'[adminDeleteProductVariant] Error deleting variant:'} ${error instanceof Error ? error.message : String(error)}`, 'VendorService', error instanceof Error ? error.stack : undefined);
             return { result: 'NOT_DELETED', message: error?.message || 'Erreur lors de la suppression' };
         }
     }
@@ -2222,7 +2270,7 @@ export class VendorService implements OnApplicationBootstrap {
                         [colId, input.variantId]
                     );
                 } catch (colErr: any) {
-                    console.warn(`[createOfficialProductFromVariant] Collection assign note:`, colErr?.message || colErr);
+                    Logger.warn(`${`[createOfficialProductFromVariant] Collection assign note:`} ${colErr?.message || colErr instanceof Error ? colErr?.message || colErr.message : String(colErr?.message || colErr)}`, 'VendorService');
                 }
             }
         }
@@ -2237,7 +2285,9 @@ export class VendorService implements OnApplicationBootstrap {
                              VALUES ($1, $2) ON CONFLICT DO NOTHING`,
                             [newProduct.id, opt.group.id]
                         );
-                    } catch (_) {}
+                    } catch (err) {
+                        Logger.warn(`Non-fatal error: ${err instanceof Error ? err.message : String(err)}`, 'VendorService');
+                    }
                 }
             }
         }
@@ -2250,7 +2300,9 @@ export class VendorService implements OnApplicationBootstrap {
                         `INSERT INTO product_channels_channel ("productId", "channelId") VALUES ($1, $2) ON CONFLICT DO NOTHING`,
                         [newProduct.id, chan.id]
                     );
-                } catch (_) {}
+                } catch (err) {
+                    Logger.warn(`Non-fatal error: ${err instanceof Error ? err.message : String(err)}`, 'VendorService');
+                }
             }
         }
         await this.connection.rawConnection.query(
@@ -2326,7 +2378,9 @@ export class VendorService implements OnApplicationBootstrap {
             if (finalProduct) {
                 this.eventBus.publish(new ProductEvent(ctx, finalProduct, 'created', { id: newProduct.id }));
             }
-        } catch (_) {}
+        } catch (err) {
+            Logger.warn(`Non-fatal error: ${err instanceof Error ? err.message : String(err)}`, 'VendorService');
+        }
 
         return newProduct;
     }
@@ -2374,7 +2428,9 @@ export class VendorService implements OnApplicationBootstrap {
                      VALUES ($1, $2) ON CONFLICT DO NOTHING`,
                     [targetVariantId, offer.vendor.channelId]
                 );
-            } catch (_) {}
+            } catch (err) {
+                Logger.warn(`Non-fatal error: ${err instanceof Error ? err.message : String(err)}`, 'VendorService');
+            }
         }
         try {
             await this.connection.rawConnection.query(
@@ -2382,7 +2438,9 @@ export class VendorService implements OnApplicationBootstrap {
                  VALUES ($1, 1) ON CONFLICT DO NOTHING`,
                 [targetVariantId]
             );
-        } catch (_) {}
+        } catch (err) {
+            Logger.warn(`Non-fatal error: ${err instanceof Error ? err.message : String(err)}`, 'VendorService');
+        }
 
         // 3. Update target variant approval and enabled status
         await this.connection.rawConnection.query(
@@ -2427,7 +2485,7 @@ export class VendorService implements OnApplicationBootstrap {
             }
         }
 
-        console.log(`[reassignOfferToTargetVariant] Successfully reassigned Offer #${sourceOfferId} to Variant #${targetVariantId}`);
+        Logger.info(`[reassignOfferToTargetVariant] Successfully reassigned Offer #${sourceOfferId} to Variant #${targetVariantId}`, 'VendorService');
         return savedOffer;
     }
 
@@ -2482,7 +2540,9 @@ export class VendorService implements OnApplicationBootstrap {
                              VALUES ($1, $2) ON CONFLICT DO NOTHING`,
                             [targetVariantId, offer.vendor.channelId]
                         );
-                    } catch (_) {}
+                    } catch (err) {
+                        Logger.warn(`Non-fatal error: ${err instanceof Error ? err.message : String(err)}`, 'VendorService');
+                    }
                 }
             }
         } else {
@@ -2518,7 +2578,9 @@ export class VendorService implements OnApplicationBootstrap {
                                  VALUES ($1, $2) ON CONFLICT DO NOTHING`,
                                 [targetVariantId, vendor.channelId]
                             );
-                        } catch (_) {}
+                        } catch (err) {
+                            Logger.warn(`Non-fatal error: ${err instanceof Error ? err.message : String(err)}`, 'VendorService');
+                        }
                     }
                 }
             }
@@ -2531,7 +2593,9 @@ export class VendorService implements OnApplicationBootstrap {
                  VALUES ($1, 1) ON CONFLICT DO NOTHING`,
                 [targetVariantId]
             );
-        } catch (_) {}
+        } catch (err) {
+            Logger.warn(`Non-fatal error: ${err instanceof Error ? err.message : String(err)}`, 'VendorService');
+        }
 
         // 3. Mark target variant enabled and approved
         await this.connection.rawConnection.query(
@@ -2564,7 +2628,7 @@ export class VendorService implements OnApplicationBootstrap {
             }
         }
 
-        console.log(`[mergeVariantIntoTargetVariant] Successfully merged variant #${sourceVariantId} into official variant #${targetVariantId}`);
+        Logger.info(`[mergeVariantIntoTargetVariant] Successfully merged variant #${sourceVariantId} into official variant #${targetVariantId}`, 'VendorService');
 
         const updatedTargetVariant = await variantRepo.findOne({
             where: { id: targetVariantId },
@@ -2813,11 +2877,13 @@ export class VendorService implements OnApplicationBootstrap {
                         `UPDATE search_index_item SET "productVariantName" = $1, "productName" = $2, "productId" = $3 WHERE "productVariantId" = $4`,
                         [newVariantName, prodName, productId, v.id]
                     );
-                } catch (_) {}
+                } catch (err) {
+                    Logger.warn(`Non-fatal error: ${err instanceof Error ? err.message : String(err)}`, 'VendorService');
+                }
             }));
             return true;
         } catch (err) {
-            console.error('[synchronizeAllVariantNamesForProduct] Error:', err);
+            Logger.error(`${'[synchronizeAllVariantNamesForProduct] Error:'} ${err instanceof Error ? err.message : String(err)}`, 'VendorService', err instanceof Error ? err.stack : undefined);
             return false;
         }
     }
@@ -2890,7 +2956,9 @@ export class VendorService implements OnApplicationBootstrap {
                         `UPDATE product SET "customFieldsVendorid" = $1, "customFieldsApprovalstatus" = 'approved' WHERE id = $2`,
                         [targetVendor.id, createdProduct.id]
                     );
-                } catch (_) {}
+                } catch (err) {
+                    Logger.warn(`Non-fatal error: ${err instanceof Error ? err.message : String(err)}`, 'VendorService');
+                }
 
                 const vendorPrefix = (targetVendor.name || 'VND').substring(0, 3).toUpperCase().replace(/[^A-Z0-9]/g, 'V');
                 const createdVariants = await this.productVariantService.create(ctx, [{
@@ -2918,7 +2986,7 @@ export class VendorService implements OnApplicationBootstrap {
                             [priceInCents, targetVendor.channelId, createdVariant.id]
                         ).catch(() => null);
                     } catch (chanErr) {
-                        console.error('[reassignOrderLineToProduct] Channel assignment error:', chanErr);
+                        Logger.error(`${'[reassignOrderLineToProduct] Channel assignment error:'} ${chanErr instanceof Error ? chanErr.message : String(chanErr)}`, 'VendorService', chanErr instanceof Error ? chanErr.stack : undefined);
                     }
                 }
 
@@ -2940,7 +3008,7 @@ export class VendorService implements OnApplicationBootstrap {
                         ON CONFLICT DO NOTHING
                     `, [createdVariant.id, orig.variantId]).catch(() => null);
                 } catch (optErr) {
-                    console.warn('[reassignOrderLineToProduct] Option copy note:', optErr);
+                    Logger.warn(`${'[reassignOrderLineToProduct] Option copy note:'} ${optErr instanceof Error ? optErr.message : String(optErr)}`, 'VendorService');
                 }
 
                 this.eventBus.publish(new ProductEvent(ctx, createdProduct, 'created', { id: createdProduct.id }));
@@ -3008,7 +3076,9 @@ export class VendorService implements OnApplicationBootstrap {
                     if (vsStr) {
                         vMap = typeof vsStr === 'string' ? JSON.parse(vsStr) : vsStr;
                     }
-                } catch (e) {}
+                } catch (e) {
+                    Logger.warn(`Non-fatal error: ${e instanceof Error ? e.message : String(e)}`, 'VendorService');
+                }
 
                 const activeLinesForOldVendor = await this.connection.rawConnection.query(
                     `SELECT COUNT(*)::int as count 
@@ -3058,7 +3128,7 @@ export class VendorService implements OnApplicationBootstrap {
                         [newSubtotal, JSON.stringify(vMap), orderId]
                     );
                 } catch (err2) {
-                    console.error('[reassignOrderLineToProduct] Error updating order:', err2);
+                    Logger.error(`${'[reassignOrderLineToProduct] Error updating order:'} ${err2 instanceof Error ? err2.message : String(err2)}`, 'VendorService', err2 instanceof Error ? err2.stack : undefined);
                 }
 
                 // Notify new vendor
@@ -3079,13 +3149,13 @@ export class VendorService implements OnApplicationBootstrap {
                         });
                     }
                 } catch (notifErr: any) {
-                    console.error('[reassignOrderLineToProduct] Failed to send notification to new vendor:', notifErr?.message || notifErr);
+                    Logger.error(`${'[reassignOrderLineToProduct] Failed to send notification to new vendor:'} ${notifErr?.message || notifErr instanceof Error ? notifErr?.message || notifErr.message : String(notifErr?.message || notifErr)}`, 'VendorService', notifErr?.message || notifErr instanceof Error ? notifErr?.message || notifErr.stack : undefined);
                 }
             }
 
             return true;
         } catch (e) {
-            console.error('[reassignOrderLineToProduct] Error:', e);
+            Logger.error(`${'[reassignOrderLineToProduct] Error:'} ${e instanceof Error ? e.message : String(e)}`, 'VendorService', e instanceof Error ? e.stack : undefined);
             throw e;
         }
     }
@@ -3115,7 +3185,7 @@ export class VendorService implements OnApplicationBootstrap {
             try {
                 await this.orderService.transitionToState(ctx, orderId, 'Cancelled');
             } catch (err: any) {
-                console.warn('[handleCustomerOrderCancellation] Native transition warning:', err?.message || err);
+                Logger.warn(`${'[handleCustomerOrderCancellation] Native transition warning:'} ${err?.message || err instanceof Error ? err?.message || err.message : String(err?.message || err)}`, 'VendorService');
             }
 
             // 2. Load existing vendor statuses map
@@ -3126,7 +3196,9 @@ export class VendorService implements OnApplicationBootstrap {
                         ? JSON.parse((order.customFields as any).vendorStatuses)
                         : (order.customFields as any).vendorStatuses;
                 }
-            } catch (e) {}
+            } catch (e) {
+                Logger.warn(`Non-fatal error: ${e instanceof Error ? e.message : String(e)}`, 'VendorService');
+            }
 
             // Find all unique vendors involved in this order and their previous seller status
             const vendorLinesQuery = await this.connection.rawConnection.query(`
@@ -3259,14 +3331,14 @@ export class VendorService implements OnApplicationBootstrap {
                         });
                     }
                 } catch (notifErr: any) {
-                    console.error(`[handleCustomerOrderCancellation] Failed to notify vendor ${vId}:`, notifErr?.message || notifErr);
+                    Logger.error(`${`[handleCustomerOrderCancellation] Failed to notify vendor ${vId}:`} ${notifErr?.message || notifErr instanceof Error ? notifErr?.message || notifErr.message : String(notifErr?.message || notifErr)}`, 'VendorService', notifErr?.message || notifErr instanceof Error ? notifErr?.message || notifErr.stack : undefined);
                 }
             }
 
-            console.log(`[handleCustomerOrderCancellation] Successfully processed cancellation for order #${order.code} (ID: ${orderId})`);
+            Logger.info(`[handleCustomerOrderCancellation] Successfully processed cancellation for order #${order.code} (ID: ${orderId})`, 'VendorService');
             return true;
         } catch (e: any) {
-            console.error('[handleCustomerOrderCancellation] Error:', e?.message || e);
+            Logger.error(`${'[handleCustomerOrderCancellation] Error:'} ${e?.message || e instanceof Error ? e?.message || e.message : String(e?.message || e)}`, 'VendorService', e?.message || e instanceof Error ? e?.message || e.stack : undefined);
             throw e;
         }
     }
@@ -3303,7 +3375,7 @@ export class VendorService implements OnApplicationBootstrap {
             await this.connection.rawConnection.query(`DELETE FROM "order" WHERE id = $1`, [orderId]);
             return true;
         } catch (e) {
-            console.error('[deleteVendorOrder] Error deleting order:', e);
+            Logger.error(`${'[deleteVendorOrder] Error deleting order:'} ${e instanceof Error ? e.message : String(e)}`, 'VendorService', e instanceof Error ? e.stack : undefined);
             throw e;
         }
     }
@@ -3349,7 +3421,7 @@ export class VendorService implements OnApplicationBootstrap {
                 WHERE "vendorId" = $1
             `, [vendorId]);
         } catch (err: any) {
-            console.error('[findAllProductsForVendor] Direct query failed:', err.message);
+            Logger.error(`${'[findAllProductsForVendor] Direct query failed:'} ${err.message instanceof Error ? err.message.message : String(err.message)}`, 'VendorService', err.message instanceof Error ? err.message.stack : undefined);
             return [];
         }
 
@@ -3382,7 +3454,7 @@ export class VendorService implements OnApplicationBootstrap {
                 .orderBy('product.createdAt', 'DESC')
                 .getMany();
         } catch (err: any) {
-            console.error('[findAllProductsForVendor] Products QueryBuilder failed:', err.message);
+            Logger.error(`${'[findAllProductsForVendor] Products QueryBuilder failed:'} ${err.message instanceof Error ? err.message.message : String(err.message)}`, 'VendorService', err.message instanceof Error ? err.message.stack : undefined);
             return [];
         }
 
@@ -3557,7 +3629,7 @@ export class VendorService implements OnApplicationBootstrap {
 
         // Create SuperAdmin Context for the entire operation
         const adminCtx = await this.getSuperAdminContext(ctx);
-        console.log('VendorService.create: Starting with SuperAdmin context');
+        Logger.info('VendorService.create: Starting with SuperAdmin context', 'VendorService');
 
         // --- EMAIL & PASSWORD VALIDATIONS ---
         if (!input.email || input.email.trim() === '') {
@@ -3582,7 +3654,7 @@ export class VendorService implements OnApplicationBootstrap {
         if (input.userId) {
             const existingByUserId = await this.findByUserId(ctx, input.userId);
             if (existingByUserId) {
-                console.log(`VendorService.create: Vendor profile already exists for user ${input.userId} (ID: ${existingByUserId.id}). Updating.`);
+                Logger.info(`VendorService.create: Vendor profile already exists for user ${input.userId} (ID: ${existingByUserId.id}). Updating.`, 'VendorService');
                 return this.update(ctx, existingByUserId.id.toString(), input as any);
             }
         } else if (input.email && !input.email.startsWith('no-email-')) {
@@ -3591,7 +3663,7 @@ export class VendorService implements OnApplicationBootstrap {
                 relations: ['logo', 'coverImage', 'user']
             });
             if (existingByEmail) {
-                console.log(`VendorService.create: Vendor profile already exists for email ${input.email} (ID: ${existingByEmail.id}). Updating.`);
+                Logger.info(`VendorService.create: Vendor profile already exists for email ${input.email} (ID: ${existingByEmail.id}). Updating.`, 'VendorService');
                 return this.update(ctx, existingByEmail.id.toString(), input as any);
             }
         }
@@ -3842,7 +3914,7 @@ export class VendorService implements OnApplicationBootstrap {
                 where: { user: { id: newUser.id } }
             });
             if (!existingCustomer) {
-                console.log('VendorService.create: Creating Customer entity for user...');
+                Logger.info('VendorService.create: Creating Customer entity for user...', 'VendorService');
                 await this.connection.getRepository(adminCtx, Customer).save(
                     new Customer({
                         emailAddress: finalEmail,
@@ -3851,7 +3923,7 @@ export class VendorService implements OnApplicationBootstrap {
                         user: newUser,
                     })
                 );
-                console.log('VendorService.create: Customer entity created.');
+                Logger.info('VendorService.create: Customer entity created.', 'VendorService');
             }
 
 
@@ -3877,7 +3949,7 @@ export class VendorService implements OnApplicationBootstrap {
 
         const newVendor = await this.connection.getRepository(adminCtx, Vendor).save(vendor);
         this.eventBus.publish(new VendorEvent(adminCtx, newVendor, 'created', input));
-        console.log('VendorService.create: Registration completed successfully');
+        Logger.info('VendorService.create: Registration completed successfully', 'VendorService');
         return newVendor;
     }
 
@@ -3906,6 +3978,7 @@ export class VendorService implements OnApplicationBootstrap {
         }
 
         const oldStatus = vendor.status;
+        const previousName = vendor.name;
 
         // Logic for Rejection / Suspension Reason
         if (input.status === VendorStatus.REJECTED && input.rejectionReason) {
@@ -4070,6 +4143,10 @@ export class VendorService implements OnApplicationBootstrap {
         const savedVendor = await this.connection.getRepository(ctx, Vendor).save(updated);
         this.eventBus.publish(new VendorEvent(ctx, savedVendor, 'updated', input));
 
+        if (input.latitude !== undefined || input.longitude !== undefined) {
+            await this.syncPrimaryStockLocationGps(ctx, savedVendor, previousName);
+        }
+
         // Handle status change
         if (input.status && input.status !== oldStatus) {
             this.eventBus.publish(new VendorEvent(ctx, savedVendor, 'statusChanged', input));
@@ -4080,7 +4157,7 @@ export class VendorService implements OnApplicationBootstrap {
                     const syncedVendor = await this.ensureNativeSellerAndChannel(ctx, savedVendor);
                     return syncedVendor;
                 } catch (syncErr) {
-                    console.error('[VendorService] Error ensuring native Seller/Channel on approval:', syncErr);
+                    Logger.error(`${'[VendorService] Error ensuring native Seller/Channel on approval:'} ${syncErr instanceof Error ? syncErr.message : String(syncErr)}`, 'VendorService', syncErr instanceof Error ? syncErr.stack : undefined);
                 }
             }
         }
@@ -4185,7 +4262,7 @@ export class VendorService implements OnApplicationBootstrap {
                 [commission, rate, orderId]
             );
         } catch (e) {
-            console.error('[setOrderCommission] Direct SQL failed, trying alternative casing...', e);
+            Logger.error(`${'[setOrderCommission] Direct SQL failed, trying alternative casing...'} ${e instanceof Error ? e.message : String(e)}`, 'VendorService', e instanceof Error ? e.stack : undefined);
             try {
                 await this.connection.rawConnection.query(
                     `UPDATE "order" 
@@ -4195,7 +4272,7 @@ export class VendorService implements OnApplicationBootstrap {
                     [commission, rate, orderId]
                 );
             } catch (err2) {
-                console.error('[setOrderCommission] All direct SQL updates failed:', err2);
+                Logger.error(`${'[setOrderCommission] All direct SQL updates failed:'} ${err2 instanceof Error ? err2.message : String(err2)}`, 'VendorService', err2 instanceof Error ? err2.stack : undefined);
             }
         }
     }
@@ -4207,7 +4284,7 @@ export class VendorService implements OnApplicationBootstrap {
      * Get or create the Vendor role with appropriate permissions
      */
     private async getOrCreateVendorRole(ctx: RequestContext) {
-        console.log('getOrCreateVendorRole: Checking for existing role...');
+        Logger.info('getOrCreateVendorRole: Checking for existing role...', 'VendorService');
         let role = await this.connection.getRepository(ctx, Role).findOne({
             where: { code: 'vendor' }
         });
@@ -4240,21 +4317,21 @@ export class VendorService implements OnApplicationBootstrap {
         ];
 
         if (role) {
-            console.log('getOrCreateVendorRole: Role found. Updating permissions to ensure correctness...');
+            Logger.info('getOrCreateVendorRole: Role found. Updating permissions to ensure correctness...', 'VendorService');
             role.permissions = permissions;
             role.description = 'Vendor role for managing own products and orders';
             role = await this.connection.getRepository(ctx, Role).save(role);
-            console.log('getOrCreateVendorRole: Role permissions updated.');
+            Logger.info('getOrCreateVendorRole: Role permissions updated.', 'VendorService');
             return role;
         }
 
-        console.log('getOrCreateVendorRole: Role not found, creating new one...');
+        Logger.info('getOrCreateVendorRole: Role not found, creating new one...', 'VendorService');
         role = await this.roleService.create(ctx, {
             code: 'vendor',
             description: 'Vendor role for managing own products and orders',
             permissions: permissions,
         });
-        console.log('getOrCreateVendorRole: Role created.');
+        Logger.info('getOrCreateVendorRole: Role created.', 'VendorService');
         return role;
     }
 
@@ -4393,17 +4470,17 @@ export class VendorService implements OnApplicationBootstrap {
                     existingRole.permissions = r.permissions;
                     existingRole.description = r.description;
                     await this.connection.getRepository(ctx, Role).save(existingRole);
-                    console.log(`[Role Bootstrap] Updated role: ${r.code}`);
+                    Logger.info(`[Role Bootstrap] Updated role: ${r.code}`, 'VendorService');
                 } else {
                     await this.roleService.create(ctx, {
                         code: r.code,
                         description: r.description,
                         permissions: r.permissions,
                     });
-                    console.log(`[Role Bootstrap] Created role: ${r.code}`);
+                    Logger.info(`[Role Bootstrap] Created role: ${r.code}`, 'VendorService');
                 }
             } catch (e: any) {
-                console.error(`[Role Bootstrap] Failed for ${r.code}:`, e.message);
+                Logger.error(`${`[Role Bootstrap] Failed for ${r.code}:`} ${e.message instanceof Error ? e.message.message : String(e.message)}`, 'VendorService', e.message instanceof Error ? e.message.stack : undefined);
             }
         }
     }
@@ -4419,11 +4496,11 @@ export class VendorService implements OnApplicationBootstrap {
         });
 
         if (hydratedVendor.seller && hydratedVendor.channel && hydratedVendor.channelToken) {
-            console.log(`[VendorService] Vendor ${vendor.id} already has Seller and Channel.`);
+            Logger.info(`[VendorService] Vendor ${vendor.id} already has Seller and Channel.`, 'VendorService');
             return hydratedVendor;
         }
 
-        console.log(`[VendorService] Ensuring native Seller & Channel for Vendor "${hydratedVendor.name}" (ID: ${hydratedVendor.id})`);
+        Logger.info(`[VendorService] Ensuring native Seller & Channel for Vendor "${hydratedVendor.name}" (ID: ${hydratedVendor.id})`, 'VendorService');
 
         // 1. Create or retrieve native Seller
         let seller: Seller | undefined = hydratedVendor.seller;
@@ -4445,7 +4522,7 @@ export class VendorService implements OnApplicationBootstrap {
                 name: `${hydratedVendor.name} (${hydratedVendor.id})`,
                 customFields: {},
             });
-            console.log(`[VendorService] Created native Seller with ID: ${seller.id}`);
+            Logger.info(`[VendorService] Created native Seller with ID: ${seller.id}`, 'VendorService');
         }
 
         const validSeller: Seller = seller;
@@ -4504,7 +4581,7 @@ export class VendorService implements OnApplicationBootstrap {
                 defaultShippingZoneId: defaultChannel.defaultShippingZone?.id,
                 defaultTaxZoneId: defaultChannel.defaultTaxZone?.id,
             })) as Channel;
-            console.log(`[VendorService] Created Channel "${channelCode}" (ID: ${channel.id}, Token: ${channelToken})`);
+            Logger.info(`[VendorService] Created Channel "${channelCode}" (ID: ${channel.id}, Token: ${channelToken})`, 'VendorService');
         }
 
         const validChannel: Channel = channel;
@@ -4544,10 +4621,10 @@ export class VendorService implements OnApplicationBootstrap {
                     channelIds: [channel.id],
                     permissions: permissions,
                 });
-                console.log(`[VendorService] Created channel-scoped Role: ${role.code}`);
+                Logger.info(`[VendorService] Created channel-scoped Role: ${role.code}`, 'VendorService');
             }
         } catch (roleErr: any) {
-            console.warn('[VendorService] Role creation note:', roleErr.message);
+            Logger.warn(`${'[VendorService] Role creation note:'} ${roleErr.message instanceof Error ? roleErr.message.message : String(roleErr.message)}`, 'VendorService');
         }
 
         // 6. Create or assign Administrator for the vendor user
@@ -4563,7 +4640,7 @@ export class VendorService implements OnApplicationBootstrap {
                         emailAddress: hydratedVendor.email,
                         roleIds: [role.id],
                     } as any);
-                    console.log(`[VendorService] Created Administrator for Vendor user ID: ${user.id}`);
+                    Logger.info(`[VendorService] Created Administrator for Vendor user ID: ${user.id}`, 'VendorService');
                 } else {
                     const existingRoleIds = ((admin as any).user?.roles || (admin as any).roles || []).map((r: any) => r.id);
                     if (!existingRoleIds.includes(role.id)) {
@@ -4571,11 +4648,11 @@ export class VendorService implements OnApplicationBootstrap {
                             id: admin.id,
                             roleIds: [...existingRoleIds, role.id],
                         });
-                        console.log(`[VendorService] Assigned channel-scoped role to Administrator ID: ${admin.id}`);
+                        Logger.info(`[VendorService] Assigned channel-scoped role to Administrator ID: ${admin.id}`, 'VendorService');
                     }
                 }
             } catch (adminErr: any) {
-                console.warn('[VendorService] Administrator creation note:', adminErr.message);
+                Logger.warn(`${'[VendorService] Administrator creation note:'} ${adminErr.message instanceof Error ? adminErr.message.message : String(adminErr.message)}`, 'VendorService');
             }
         }
 
@@ -4584,13 +4661,17 @@ export class VendorService implements OnApplicationBootstrap {
             const stockLocations = await this.stockLocationService.findAll(adminCtx);
             const vendorStockLocation = stockLocations.items.find((sl: any) => sl.name === `${hydratedVendor.name} Stock`);
             if (!vendorStockLocation) {
+                const gpsCustomFields = this.buildStockLocationGpsCustomFields(hydratedVendor);
                 await this.stockLocationService.create(adminCtx, {
                     name: `${hydratedVendor.name} Stock`,
                     description: `Stock location for ${hydratedVendor.name}`,
+                    ...(gpsCustomFields ? { customFields: gpsCustomFields } : {}),
                 });
+            } else {
+                await this.syncPrimaryStockLocationGps(adminCtx, hydratedVendor);
             }
         } catch (stockErr: any) {
-            console.warn('[VendorService] StockLocation note:', stockErr.message);
+            Logger.warn(`${'[VendorService] StockLocation note:'} ${stockErr.message instanceof Error ? stockErr.message.message : String(stockErr.message)}`, 'VendorService');
         }
 
         // 8. Update Vendor entity with Seller, Channel, and Token
@@ -4604,10 +4685,62 @@ export class VendorService implements OnApplicationBootstrap {
     }
 
     /**
+     * Builds StockLocation GPS customFields payload from a Vendor's coordinates.
+     */
+    private buildStockLocationGpsCustomFields(
+        vendor: Pick<Vendor, 'latitude' | 'longitude'>,
+    ): { latitude?: number; longitude?: number } | undefined {
+        const hasLat = vendor.latitude !== undefined && vendor.latitude !== null && !isNaN(Number(vendor.latitude));
+        const hasLng = vendor.longitude !== undefined && vendor.longitude !== null && !isNaN(Number(vendor.longitude));
+        if (!hasLat && !hasLng) {
+            return undefined;
+        }
+        const customFields: { latitude?: number; longitude?: number } = {};
+        if (hasLat) customFields.latitude = Number(vendor.latitude);
+        if (hasLng) customFields.longitude = Number(vendor.longitude);
+        return customFields;
+    }
+
+    /**
+     * Synchronizes Vendor latitude/longitude onto its primary StockLocation.
+     */
+    private async syncPrimaryStockLocationGps(
+        ctx: RequestContext,
+        vendor: Pick<Vendor, 'id' | 'name' | 'latitude' | 'longitude'>,
+        previousName?: string,
+    ): Promise<void> {
+        const gpsCustomFields = this.buildStockLocationGpsCustomFields(vendor);
+        if (!gpsCustomFields) {
+            return;
+        }
+        try {
+            const adminCtx = await this.getSuperAdminContext(ctx);
+            const stockLocations = await this.stockLocationService.findAll(adminCtx);
+            const primaryLocation = stockLocations.items.find(
+                (sl: any) =>
+                    sl.name === `${vendor.name} Stock` ||
+                    (previousName ? sl.name === `${previousName} Stock` : false) ||
+                    Number((sl.customFields as any)?.vendorId) === Number(vendor.id),
+            );
+            if (primaryLocation) {
+                await this.stockLocationService.update(adminCtx, {
+                    id: primaryLocation.id,
+                    customFields: gpsCustomFields,
+                });
+            }
+        } catch (stockErr: any) {
+            Logger.warn(
+                `[VendorService] StockLocation GPS sync note: ${stockErr instanceof Error ? stockErr.message : String(stockErr)}`,
+                'VendorService',
+            );
+        }
+    }
+
+    /**
      * Assign Vendor role to a user
      */
     async assignVendorRole(ctx: RequestContext, userId: string) {
-        console.log(`assignVendorRole: Assigning role to user ${userId}`);
+        Logger.info(`assignVendorRole: Assigning role to user ${userId}`, 'VendorService');
         const user = await this.connection.getEntityOrThrow(ctx, User, userId, {
             relations: ['roles']
         });
@@ -4617,12 +4750,12 @@ export class VendorService implements OnApplicationBootstrap {
         // Check if user already has the role
         const hasRole = user.roles.some(role => role.id === vendorRole.id);
         if (!hasRole) {
-            console.log('assignVendorRole: User does not have role, adding it now.');
+            Logger.info('assignVendorRole: User does not have role, adding it now.', 'VendorService');
             user.roles.push(vendorRole as any);
             await this.connection.getRepository(ctx, User).save(user);
-            console.log('assignVendorRole: Role assigned successfully.');
+            Logger.info('assignVendorRole: Role assigned successfully.', 'VendorService');
         } else {
-            console.log('assignVendorRole: User already has role.');
+            Logger.info('assignVendorRole: User already has role.', 'VendorService');
         }
 
 
@@ -4677,7 +4810,7 @@ export class VendorService implements OnApplicationBootstrap {
 
     async removeVendorAdministrators(ctx: RequestContext): Promise<void> {
         try {
-            console.log('[VendorService] Checking for existing vendor Administrator records to remove...');
+            Logger.info('[VendorService] Checking for existing vendor Administrator records to remove...', 'VendorService');
             const administrators = await this.connection.getRepository(ctx, Administrator).find({
                 relations: ['user', 'user.roles']
             });
@@ -4691,7 +4824,7 @@ export class VendorService implements OnApplicationBootstrap {
             });
 
             if (adminsToRemove.length > 0) {
-                console.log(`[VendorService] Found ${adminsToRemove.length} vendor Administrator records to delete.`);
+                Logger.info(`[VendorService] Found ${adminsToRemove.length} vendor Administrator records to delete.`, 'VendorService');
                 for (const admin of adminsToRemove) {
                     try {
                         await this.connection.rawConnection.query(
@@ -4699,26 +4832,26 @@ export class VendorService implements OnApplicationBootstrap {
                             [admin.id]
                         );
                     } catch (err: any) {
-                        console.warn(`[VendorService] Could not nullify history_entry administratorId for admin ${admin.id}:`, err.message);
+                        Logger.warn(`${`[VendorService] Could not nullify history_entry administratorId for admin ${admin.id}:`} ${err.message instanceof Error ? err.message.message : String(err.message)}`, 'VendorService');
                     }
 
                     try {
                         await this.connection.getRepository(ctx, Administrator).remove(admin);
-                        console.log(`[VendorService] Removed Administrator record for user ${admin.emailAddress}`);
+                        Logger.info(`[VendorService] Removed Administrator record for user ${admin.emailAddress}`, 'VendorService');
                     } catch (err: any) {
-                        console.error(`[VendorService] Failed to remove Administrator record for admin ${admin.id}:`, err.message);
+                        Logger.error(`${`[VendorService] Failed to remove Administrator record for admin ${admin.id}:`} ${err.message instanceof Error ? err.message.message : String(err.message)}`, 'VendorService', err.message instanceof Error ? err.message.stack : undefined);
                     }
                 }
             } else {
-                console.log('[VendorService] No vendor Administrator records found for removal.');
+                Logger.info('[VendorService] No vendor Administrator records found for removal.', 'VendorService');
             }
         } catch (e: any) {
-            console.error('[VendorService] Error removing vendor Administrator records:', e.message);
+            Logger.error(`${'[VendorService] Error removing vendor Administrator records:'} ${e.message instanceof Error ? e.message.message : String(e.message)}`, 'VendorService', e.message instanceof Error ? e.message.stack : undefined);
         }
     }
 
     async onApplicationBootstrap() {
-        console.log('VendorService: Bootstrapping... Checking for Vendor role to ensure it exists.');
+        Logger.info('VendorService: Bootstrapping... Checking for Vendor role to ensure it exists.', 'VendorService');
         try {
             await this.connection.rawConnection.query(
                 `UPDATE channel SET token = '__default_channel__' WHERE code = '__default_channel__'`
@@ -4729,9 +4862,9 @@ export class VendorService implements OnApplicationBootstrap {
             await this.getOrCreateVendorRole(ctx);
             await this.ensureFineGrainedRoles(ctx);
             await this.syncExistingApprovedVendors(ctx);
-            console.log('VendorService: Bootstrapping complete. Vendor role ready.');
+            Logger.info('VendorService: Bootstrapping complete. Vendor role ready.', 'VendorService');
         } catch (e) {
-            console.error('VendorService: Failed to bootstrap vendor role:', e);
+            Logger.error(`${'VendorService: Failed to bootstrap vendor role:'} ${e instanceof Error ? e.message : String(e)}`, 'VendorService', e instanceof Error ? e.stack : undefined);
         }
     }
 
@@ -4741,7 +4874,7 @@ export class VendorService implements OnApplicationBootstrap {
      */
     async syncExistingApprovedVendors(ctx: RequestContext): Promise<void> {
         try {
-            console.log('[VendorService] Checking for approved vendors needing native Channel/Seller sync...');
+            Logger.info('[VendorService] Checking for approved vendors needing native Channel/Seller sync...', 'VendorService');
             const approvedVendors = await this.connection.getRepository(ctx, Vendor).find({
                 where: { status: VendorStatus.APPROVED },
                 relations: ['seller', 'channel', 'user'],
@@ -4752,7 +4885,7 @@ export class VendorService implements OnApplicationBootstrap {
             for (const v of approvedVendors) {
                 let currentVendor = v;
                 if (!v.seller || !v.channel || !v.channelToken) {
-                    console.log(`[VendorService] Syncing native Seller/Channel for approved vendor: ${v.name} (ID: ${v.id})`);
+                    Logger.info(`[VendorService] Syncing native Seller/Channel for approved vendor: ${v.name} (ID: ${v.id})`, 'VendorService');
                     currentVendor = await this.ensureNativeSellerAndChannel(ctx, v);
                 }
 
@@ -4771,13 +4904,15 @@ export class VendorService implements OnApplicationBootstrap {
                             for (const vRow of variants) {
                                 await this.channelService.assignToChannels(ctx, ProductVariant, vRow.id, [vendorChannelId, defaultChannel.id]);
                             }
-                        } catch (prodSyncErr: any) {}
+                        } catch (prodSyncErr: any) {
+                            Logger.warn(`Non-fatal error: ${prodSyncErr instanceof Error ? prodSyncErr.message : String(prodSyncErr)}`, 'VendorService');
+                        }
                     }
                 }
             }
-            console.log(`[VendorService] Successfully verified and synchronized ${approvedVendors.length} approved vendors and their catalog.`);
+            Logger.info(`[VendorService] Successfully verified and synchronized ${approvedVendors.length} approved vendors and their catalog.`, 'VendorService');
         } catch (err) {
-            console.warn('[VendorService] Note during syncExistingApprovedVendors:', err);
+            Logger.warn(`${'[VendorService] Note during syncExistingApprovedVendors:'} ${err instanceof Error ? err.message : String(err)}`, 'VendorService');
         }
     }
 
@@ -4787,7 +4922,7 @@ export class VendorService implements OnApplicationBootstrap {
      */
     async deduplicateVendorRecords(): Promise<void> {
         try {
-            console.log('[VendorService] Checking for duplicate vendor records...');
+            Logger.info('[VendorService] Checking for duplicate vendor records...', 'VendorService');
             const duplicates: { user_id: string; count: string }[] = await this.connection.rawConnection.query(`
                 SELECT "userId" as user_id, COUNT(*) as count 
                 FROM vendor 
@@ -4797,11 +4932,11 @@ export class VendorService implements OnApplicationBootstrap {
             `);
 
             if (!duplicates || duplicates.length === 0) {
-                console.log('[VendorService] No duplicate vendor records found.');
+                Logger.info('[VendorService] No duplicate vendor records found.', 'VendorService');
                 return;
             }
 
-            console.log(`[VendorService] Found ${duplicates.length} duplicate vendor user account(s). Cleaning up...`);
+            Logger.info(`[VendorService] Found ${duplicates.length} duplicate vendor user account(s). Cleaning up...`, 'VendorService');
 
             for (const dup of duplicates) {
                 const userId = dup.user_id;
@@ -4818,7 +4953,7 @@ export class VendorService implements OnApplicationBootstrap {
                 const duplicateVendors = vendors.slice(1);
 
                 for (const dupVendor of duplicateVendors) {
-                    console.log(`[VendorService] Merging duplicate Vendor ID ${dupVendor.id} into primary Vendor ID ${primaryVendor.id}`);
+                    Logger.info(`[VendorService] Merging duplicate Vendor ID ${dupVendor.id} into primary Vendor ID ${primaryVendor.id}`, 'VendorService');
 
                     // Re-link products
                     await this.connection.rawConnection.query(
@@ -4846,9 +4981,9 @@ export class VendorService implements OnApplicationBootstrap {
                 }
             }
 
-            console.log('[VendorService] Vendor deduplication completed successfully.');
+            Logger.info('[VendorService] Vendor deduplication completed successfully.', 'VendorService');
         } catch (err: any) {
-            console.error('[VendorService] Error during vendor deduplication:', err?.message || err);
+            Logger.error(`${'[VendorService] Error during vendor deduplication:'} ${err?.message || err instanceof Error ? err?.message || err.message : String(err?.message || err)}`, 'VendorService', err?.message || err instanceof Error ? err?.message || err.stack : undefined);
         }
     }
 
@@ -4874,10 +5009,10 @@ export class VendorService implements OnApplicationBootstrap {
             }
             
             if (fixed > 0) {
-                console.log(`[VendorService] Fixed ${fixed} corrupted JSON columns in vendor table`);
+                Logger.info(`[VendorService] Fixed ${fixed} corrupted JSON columns in vendor table`, 'VendorService');
             }
         } catch (err) {
-            console.error('[VendorService] Error fixing JSON columns:', err);
+            Logger.error(`${'[VendorService] Error fixing JSON columns:'} ${err instanceof Error ? err.message : String(err)}`, 'VendorService', err instanceof Error ? err.stack : undefined);
         }
     }
 
@@ -4899,7 +5034,7 @@ export class VendorService implements OnApplicationBootstrap {
         });
 
         if (!superAdminUser) {
-            console.error('createBootstrapContext: SuperAdmin user not found');
+            Logger.error('createBootstrapContext: SuperAdmin user not found', 'VendorService');
         }
 
         // Mock a session
@@ -4959,7 +5094,7 @@ export class VendorService implements OnApplicationBootstrap {
                 [vendorId]
             );
         } catch (e) {
-            console.log('Skipping seller_offer delete:', (e as any).message);
+            Logger.info(`${'Skipping seller_offer delete:'} ${(e as any).message instanceof Error ? (e as any).message.message : String((e as any).message)}`, 'VendorService');
         }
 
         // 2. Handle Orders
@@ -4981,7 +5116,7 @@ export class VendorService implements OnApplicationBootstrap {
                     [vendorId]
                 );
             } catch (e) {
-                console.log('Skipping payment delete:', (e as any).message);
+                Logger.info(`${'Skipping payment delete:'} ${(e as any).message instanceof Error ? (e as any).message.message : String((e as any).message)}`, 'VendorService');
             }
             // Delete history entries for vendor's orders
             try {
@@ -4990,7 +5125,7 @@ export class VendorService implements OnApplicationBootstrap {
                     [vendorId]
                 );
             } catch (e) {
-                console.log('Skipping history_entry delete:', (e as any).message);
+                Logger.info(`${'Skipping history_entry delete:'} ${(e as any).message instanceof Error ? (e as any).message.message : String((e as any).message)}`, 'VendorService');
             }
             // Delete the orders
             await this.connection.rawConnection.query(
@@ -5015,21 +5150,27 @@ export class VendorService implements OnApplicationBootstrap {
                 `DELETE FROM withdrawal_request WHERE "vendorId" = $1`,
                 [vendorId]
             );
-        } catch (e) {}
+        } catch (e) {
+            Logger.warn(`Non-fatal error: ${e instanceof Error ? e.message : String(e)}`, 'VendorService');
+        }
 
         try {
             await this.connection.rawConnection.query(
                 `DELETE FROM vendor_markets_market WHERE "vendorId" = $1`,
                 [vendorId]
             );
-        } catch (e) {}
+        } catch (e) {
+            Logger.warn(`Non-fatal error: ${e instanceof Error ? e.message : String(e)}`, 'VendorService');
+        }
 
         try {
             await this.connection.rawConnection.query(
                 `DELETE FROM vendor_like WHERE "vendorId" = $1`,
                 [vendorId]
             );
-        } catch (e) {}
+        } catch (e) {
+            Logger.warn(`Non-fatal error: ${e instanceof Error ? e.message : String(e)}`, 'VendorService');
+        }
 
         // Unlink user from vendor before deleting
         await this.connection.rawConnection.query(
@@ -5086,7 +5227,7 @@ export class VendorService implements OnApplicationBootstrap {
                     );
                 }
             } catch (e) {
-                console.log('Failed to clean up user/auth:', (e as any).message);
+                Logger.info(`${'Failed to clean up user/auth:'} ${(e as any).message instanceof Error ? (e as any).message.message : String((e as any).message)}`, 'VendorService');
             }
         }
 
@@ -5115,7 +5256,9 @@ export class VendorService implements OnApplicationBootstrap {
             if ((order.customFields as any)?.vendorStatuses) {
                 vMap = JSON.parse((order.customFields as any).vendorStatuses);
             }
-        } catch (e) {}
+        } catch (e) {
+            Logger.warn(`Non-fatal error: ${e instanceof Error ? e.message : String(e)}`, 'VendorService');
+        }
 
         const vendorIds = new Set<string>();
         for (const k of Object.keys(vMap)) {
@@ -5175,7 +5318,7 @@ export class VendorService implements OnApplicationBootstrap {
                     [computedGlobalIsVendorPaid, JSON.stringify(vMap), computedGlobalPaymentStatus, orderId]
                 );
             } catch (err2) {
-                console.error('[updateOrderVendorPaymentStatus] Failed to update order customFields:', err2);
+                Logger.error(`${'[updateOrderVendorPaymentStatus] Failed to update order customFields:'} ${err2 instanceof Error ? err2.message : String(err2)}`, 'VendorService', err2 instanceof Error ? err2.stack : undefined);
             }
         }
 
@@ -5207,7 +5350,7 @@ export class VendorService implements OnApplicationBootstrap {
                 });
             }
         } catch (syncErr) {
-            console.error('[updateOrderVendorPaymentStatus] Failed to sync child order payment status:', syncErr);
+            Logger.error(`${'[updateOrderVendorPaymentStatus] Failed to sync child order payment status:'} ${syncErr instanceof Error ? syncErr.message : String(syncErr)}`, 'VendorService', syncErr instanceof Error ? syncErr.stack : undefined);
         }
 
         // Dispatch FundsReleasedEvent
@@ -5311,7 +5454,9 @@ export class VendorService implements OnApplicationBootstrap {
                 INNER JOIN role r ON r.id = urr."roleId"
                 WHERE r.code = '__super_admin_role__' OR r.code = 'superadmin' OR u.identifier = 'superadmin'
             `, [`La boutique "${vName}" a demandé un retrait de ${formattedAmount} FCFA.`]);
-        } catch (err) {}
+        } catch (err) {
+            Logger.warn(`Non-fatal error: ${err instanceof Error ? err.message : String(err)}`, 'VendorService');
+        }
 
         return true;
     }
@@ -5345,7 +5490,9 @@ export class VendorService implements OnApplicationBootstrap {
                 INNER JOIN role r ON r.id = urr."roleId"
                 WHERE r.code = '__super_admin_role__' OR r.code = 'superadmin' OR u.identifier = 'superadmin'
             `, [`Le retrait de ${formattedAmount} FCFA de "${vendorName}" a reçu sa 2ème validation. Il peut maintenant être traité.`]);
-        } catch (err) {}
+        } catch (err) {
+            Logger.warn(`Non-fatal error: ${err instanceof Error ? err.message : String(err)}`, 'VendorService');
+        }
 
         return true;
     }
@@ -5372,7 +5519,9 @@ export class VendorService implements OnApplicationBootstrap {
                     INSERT INTO notification_log ("createdAt", "updatedAt", "userId", "eventType", title, body, "actionUrl", channel, "targetRole", "isRead", "sendSuccess")
                     VALUES (NOW(), NOW(), $1, 'WITHDRAWAL_APPROVED', 'Retrait Approuvé ✅', $2, '/dashboard/wallet', 'IN_APP,PUSH', 'VENDOR', false, true)
                 `, [vendorUserId.toString(), `Votre demande de retrait de ${formattedAmount} FCFA a été validée et transférée.`]);
-            } catch (err) {}
+            } catch (err) {
+                Logger.warn(`Non-fatal error: ${err instanceof Error ? err.message : String(err)}`, 'VendorService');
+            }
         }
 
         const vendorNumericId = Number(withdrawal.vendor.id);
@@ -5410,7 +5559,9 @@ export class VendorService implements OnApplicationBootstrap {
                         ? JSON.parse(ord.customFieldsVendorstatuses)
                         : ord.customFieldsVendorstatuses;
                 }
-            } catch (e) {}
+            } catch (e) {
+                Logger.warn(`Non-fatal error: ${e instanceof Error ? e.message : String(e)}`, 'VendorService');
+            }
 
             const vendorSpecific = vMap[String(vendorNumericId)];
             const status = vendorSpecific?.paymentStatus || ord.customFieldsPaymentstatus || 'PENDING';
@@ -5516,7 +5667,9 @@ export class VendorService implements OnApplicationBootstrap {
                     ? JSON.parse(settings.collectionCommissionRates)
                     : settings.collectionCommissionRates;
             }
-        } catch (e) {}
+        } catch (e) {
+            Logger.warn(`Non-fatal error: ${e instanceof Error ? e.message : String(e)}`, 'VendorService');
+        }
 
         let totalCommission = 0;
 
@@ -5561,7 +5714,7 @@ export class VendorService implements OnApplicationBootstrap {
     }
 
     async deleteOrderAdmin(ctx: RequestContext, orderId: string): Promise<boolean> {
-        console.log(`[deleteOrderAdmin] Starting deletion of order ${orderId}...`);
+        Logger.info(`[deleteOrderAdmin] Starting deletion of order ${orderId}...`, 'VendorService');
         const queryRunner = this.connection.rawConnection.createQueryRunner();
         await queryRunner.connect();
         await queryRunner.startTransaction();
@@ -5582,10 +5735,10 @@ export class VendorService implements OnApplicationBootstrap {
             await queryRunner.query(`DELETE FROM payment WHERE "orderId" = $1`, [orderId]);
             await queryRunner.query(`DELETE FROM "order" WHERE id = $1`, [orderId]);
             await queryRunner.commitTransaction();
-            console.log(`[deleteOrderAdmin] Order ${orderId} successfully deleted.`);
+            Logger.info(`[deleteOrderAdmin] Order ${orderId} successfully deleted.`, 'VendorService');
             return true;
         } catch (err) {
-            console.error(`[deleteOrderAdmin] Failed to delete order ${orderId}. Rolling back...`, err);
+            Logger.error(`${`[deleteOrderAdmin] Failed to delete order ${orderId}. Rolling back...`} ${err instanceof Error ? err.message : String(err)}`, 'VendorService', err instanceof Error ? err.stack : undefined);
             await queryRunner.rollbackTransaction();
             throw err;
         } finally {
@@ -5618,7 +5771,7 @@ export class VendorService implements OnApplicationBootstrap {
                 productsCount: productsCount,
             };
         } catch (error) {
-            console.error('[VendorService.getPublicStats] Error fetching stats:', error);
+            Logger.error(`${'[VendorService.getPublicStats] Error fetching stats:'} ${error instanceof Error ? error.message : String(error)}`, 'VendorService', error instanceof Error ? error.stack : undefined);
             return {
                 visitorsCount: 150,
                 ordersCount: 0,

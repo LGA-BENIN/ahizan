@@ -6,6 +6,7 @@ import {
     OrderService,
     EntityHydrator,
     EventBus,
+    Logger,
 } from '@vendure/core';
 import { DeliveryMission, MissionType, MissionStatus } from '../entities/delivery-mission.entity';
 import { Vendor } from '../entities/vendor.entity';
@@ -69,7 +70,7 @@ export class LogisticsHubService {
         }
 
         const savedMission = await missionRepo.save(mission);
-        console.log(`[LogisticsHub] Pickup mission created/updated (#${savedMission.id}) for vendor ${vendor.name} on order ${order.code}`);
+        Logger.info(`Pickup mission created/updated (#${savedMission.id}) for vendor ${vendor.name} on order ${order.code}`, 'LogisticsHub');
         return savedMission;
     }
 
@@ -116,7 +117,7 @@ export class LogisticsHubService {
         (order.customFields as any).deliveryMissionStatus = 'CONSOLIDATED_AT_HUB';
 
         const updatedOrder = await orderRepo.save(order);
-        console.log(`[LogisticsHub] Order #${order.code} registered at central Hub. Consolidated = true.`);
+        Logger.info(`Order #${order.code} registered at central Hub. Consolidated = true.`, 'LogisticsHub');
 
         return {
             isFullyConsolidated: true,
@@ -184,7 +185,7 @@ export class LogisticsHubService {
         }
 
         const savedMission = await missionRepo.save(mission);
-        console.log(`[LogisticsHub] Dispatched final delivery for order #${order.code}. Driver: ${driverInfo.name} (${driverInfo.phone}). OTP generated.`);
+        Logger.info(`Dispatched final delivery for order #${order.code}. Driver: ${driverInfo.name} (${driverInfo.phone}). OTP generated.`, 'LogisticsHub');
 
         return {
             mission: savedMission,
@@ -240,17 +241,17 @@ export class LogisticsHubService {
         try {
             await this.orderService.transitionToState(ctx, order.id, 'Delivered');
         } catch (err: any) {
-            console.log(`[LogisticsHub] Transition to Delivered: ${err?.message || err}`);
+            Logger.warn(`Transition to Delivered: ${err?.message || err}`, 'LogisticsHub');
         }
 
         // Generate financial settlements for vendors
         try {
             await this.settlementService.createSettlementsForDeliveredOrder(ctx, order);
         } catch (err: any) {
-            console.error(`[LogisticsHub] Error creating settlements for delivered order #${order.code}:`, err);
+            Logger.error(`Error creating settlements for delivered order #${order.code}: ${err?.message || err}`, 'LogisticsHub', err?.stack);
         }
 
-        console.log(`[LogisticsHub] ✅ Delivery verified with OTP for order #${order.code}. Status -> Delivered.`);
+        Logger.info(`Delivery verified with OTP for order #${order.code}. Status -> Delivered.`, 'LogisticsHub');
 
         return {
             success: true,

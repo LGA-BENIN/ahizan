@@ -94,9 +94,6 @@ export const shopApiExtensions = gql`
 
   extend type Mutation {
     submitRegistrationResponses(input: [SubmitRegistrationResponseInput!]!): Boolean!
-    createRegistrationField(input: CreateRegistrationFieldInput!): RegistrationField!
-    updateRegistrationField(input: UpdateRegistrationFieldInput!): RegistrationField!
-    deleteRegistrationField(id: ID!): DeletionResponse!
   }
 `;
 

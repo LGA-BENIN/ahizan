@@ -109,6 +109,7 @@ export interface DisplayEngineContext {
     locationId?: string;
     communeId?: string;
     communeName?: string;
+    collectionSlug?: string;
     sellerId?: string;
     isVendorStore?: boolean;
     boostCertifiedVendors?: boolean;
@@ -640,6 +641,15 @@ function extractOfferCandidates(rawItems: any[]): {
  * 4. Smart anti-monopoly diversity policy with fair interleaving.
  * 5. Formatting of clean DisplayOfferItems ready for compact card rendering and direct PDP navigation.
  */
+function deterministicHash(input: string): number {
+    let hash = 2166136261;
+    for (let i = 0; i < input.length; i++) {
+        hash ^= input.charCodeAt(i);
+        hash = Math.imul(hash, 16777619);
+    }
+    return hash >>> 0;
+}
+
 export function processAndResolveDisplayItems(
     rawItems: any[], 
     context: DisplayEngineContext = {}
@@ -712,11 +722,17 @@ export function processAndResolveDisplayItems(
     // On marketplace/collections/home: guarantees fair round-robin across different vendors,
     // category diversity when no specific category is locked, and fresh randomized order on every visit.
     const targetLimit = context.limit && context.limit > 0 ? context.limit : (isVendorStore ? Infinity : 50);
-    const maxVariantsPerCentralProduct = isVendorStore 
+    const isSearchPage = context.pageType === 'SEARCH' || Boolean(context.diversityPolicy?.allowMultipleSellersPerProduct);
+    const getDedupeKey = (off: any): string =>
+        isSearchPage
+            ? `${off.productId}::${off.productVariantId || off.variantId || ''}::${off.vendorId || off.vendor?.id || 'default'}`
+            : String(off.productId);
+
+    const maxVariantsPerCentralProduct = (isVendorStore || isSearchPage)
         ? Infinity 
         : (context.maxVariantsPerCentralProduct ?? context.diversityPolicy?.maxVariantsPerCentralProduct ?? 1);
 
-    const maxVariantsPerSeller = isVendorStore 
+    const maxVariantsPerSeller = (isVendorStore || isSearchPage)
         ? Infinity 
         : (context.maxItemsPerVendor ?? context.diversityPolicy?.maxVariantsPerSeller ?? 4);
 
@@ -759,18 +775,22 @@ export function processAndResolveDisplayItems(
                 vendorMap.get(vId)!.push(off);
             }
 
-            // Shuffle offers inside each vendor's bucket with score-weighted random jitter
-            for (const [vId, vList] of vendorMap.entries()) {
+            // Order offers inside each vendor's bucket with deterministic score jitter to match SSR and client hydration
+            for (const [, vList] of vendorMap.entries()) {
                 vList.sort((a, b) => {
-                    const jitterA = Math.random() * 40 - 20;
-                    const jitterB = Math.random() * 40 - 20;
-                    return (b.score + jitterB) - (a.score + jitterA);
+                    const keyA = String(a.id || a.productId || '');
+                    const keyB = String(b.id || b.productId || '');
+                    const jitterA = (deterministicHash(keyA) % 41) - 20;
+                    const jitterB = (deterministicHash(keyB) % 41) - 20;
+                    const diff = (b.score + jitterB) - (a.score + jitterA);
+                    if (diff !== 0) return diff;
+                    return deterministicHash(keyA) - deterministicHash(keyB) || keyA.localeCompare(keyB);
                 });
             }
 
-            // Shuffle starting vendor order with random jitter so starting vendor varies on every load / client
+            // Deterministic vendor ordering across SSR and client hydration
             const vendorIds = Array.from(vendorMap.keys());
-            vendorIds.sort(() => Math.random() - 0.5);
+            vendorIds.sort((a, b) => deterministicHash(a) - deterministicHash(b) || a.localeCompare(b));
 
             // Round-Robin Interleaving across vendors within this tier
             let hasMore = true;
@@ -801,7 +821,7 @@ export function processAndResolveDisplayItems(
 
                     if (!isSingleCategoryLocked && lastCategoryId) {
                         chosenIdx = vList.findIndex(off => {
-                            if (!isVendorStore && seenProductIds.has(off.productId)) return false;
+                            if (!isVendorStore && seenProductIds.has(getDedupeKey(off))) return false;
                             const pCount = productCountMap.get(off.productId) || 0;
                             if (pCount >= maxVariantsPerCentralProduct) return false;
                             const offCatId = off.collections?.[0]?.id ? String(off.collections[0].id) : null;
@@ -812,7 +832,7 @@ export function processAndResolveDisplayItems(
                     // Priority 2: Pick any valid offer under product limit
                     if (chosenIdx === -1) {
                         chosenIdx = vList.findIndex(off => {
-                            if (!isVendorStore && seenProductIds.has(off.productId)) return false;
+                            if (!isVendorStore && seenProductIds.has(getDedupeKey(off))) return false;
                             const pCount = productCountMap.get(off.productId) || 0;
                             return pCount < maxVariantsPerCentralProduct;
                         });
@@ -823,7 +843,7 @@ export function processAndResolveDisplayItems(
                         selectedOffers.push(chosen);
                         productCountMap.set(chosen.productId, (productCountMap.get(chosen.productId) || 0) + 1);
                         sellerCountMap.set(vId, vCount + 1);
-                        if (!isVendorStore) seenProductIds.add(chosen.productId);
+                        if (!isVendorStore) seenProductIds.add(getDedupeKey(chosen));
                         hasMore = true;
                     }
                 }
@@ -834,13 +854,19 @@ export function processAndResolveDisplayItems(
         if (selectedOffers.length < targetLimit) {
             const remainingOffers = filteredByTerritoryOffers.filter(o => 
                 !selectedOffers.some(s => s.id === o.id) &&
-                (isVendorStore || !seenProductIds.has(o.productId))
+                (isVendorStore || !seenProductIds.has(getDedupeKey(o)))
             );
-            remainingOffers.sort(() => Math.random() - 0.5);
+            remainingOffers.sort((a, b) => {
+                const scoreDiff = (b.score || 0) - (a.score || 0);
+                if (scoreDiff !== 0) return scoreDiff;
+                const keyA = String(a.id || a.productId || '');
+                const keyB = String(b.id || b.productId || '');
+                return deterministicHash(keyA) - deterministicHash(keyB) || keyA.localeCompare(keyB);
+            });
 
             for (const off of remainingOffers) {
                 if (selectedOffers.length >= targetLimit) break;
-                if (!isVendorStore && seenProductIds.has(off.productId)) continue;
+                if (!isVendorStore && seenProductIds.has(getDedupeKey(off))) continue;
 
                 const lastVendorId = selectedOffers[selectedOffers.length - 1]?.vendor?.id;
                 const thisVendorId = off.vendor?.id;
@@ -850,17 +876,17 @@ export function processAndResolveDisplayItems(
                     const altIdx = remainingOffers.findIndex(ro => 
                         ro.vendor?.id !== lastVendorId && 
                         !selectedOffers.some(s => s.id === ro.id) &&
-                        (isVendorStore || !seenProductIds.has(ro.productId))
+                        (isVendorStore || !seenProductIds.has(getDedupeKey(ro)))
                     );
                     if (altIdx !== -1) {
                         const [alt] = remainingOffers.splice(altIdx, 1);
                         selectedOffers.push(alt);
-                        if (!isVendorStore) seenProductIds.add(alt.productId);
+                        if (!isVendorStore) seenProductIds.add(getDedupeKey(alt));
                         continue;
                     }
                 }
                 selectedOffers.push(off);
-                if (!isVendorStore) seenProductIds.add(off.productId);
+                if (!isVendorStore) seenProductIds.add(getDedupeKey(off));
             }
         }
 

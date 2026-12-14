@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 
 export const SITE_NAME = process.env.NEXT_PUBLIC_SITE_NAME || 'Ahizan';
-export const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://example.com';
+export const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://ahizan.com';
 
 /**
  * Truncate text to a maximum length, preserving word boundaries.

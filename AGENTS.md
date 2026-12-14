@@ -34,3 +34,18 @@ Structure du projet :
 4. **Scaffolding et CLI** :
    - Utiliser `npx vendure add` pour la création de nouveaux plugins, services, types de champ ou tâches de job queue.
    - Les options de plugins doivent être passées lors de l'initialisation dans `vendure-config.ts` plutôt que de lire `process.env` dans les sous-modules.
+
+5. **Exploitation Production, Docker, PostgreSQL & Qualité Code** :
+   - **Nginx Proxy (CRITIQUE)** : `nginx-proxy` résout les noms d'hôtes Docker au démarrage. Après tout `docker compose up -d` recréant `vendure`, `storefront`, `seller` ou `auth`, **toujours exécuter** `docker exec nginx-proxy nginx -s reload` pour éviter les erreurs `500`/`504` sur `/assets/*`, `/shop-api` et `/admin-api`.
+   - **Architecture Conteneurs & Next.js** :
+     - `Storefront`, `seller` et `auth` utilisent `output: 'standalone'` (`next.config.ts`) et des Dockerfiles multi-étapes ne copiant que `public/`, `.next/standalone` et `.next/static` (ne jamais copier tout `/app`).
+     - Le worker Vendure tourne dans le conteneur dédié `vendure_worker` (`ahizan_worker`) via `npm run start:worker` : ne jamais le relancer via `child_process.fork()` dans `backend/src/index.ts`.
+   - **Base de Données PostgreSQL & Migrations** :
+     - Toujours créer des migrations idempotentes dans `backend/src/migrations/` (`DB_SYNCHRONIZE` désactivé en production).
+     - Ne jamais laisser de valeurs malformées dans les colonnes `simple-json` (ex. chaînes brutes non-JSON).
+     - Ne **jamais** créer d'index PostgreSQL **B-tree** sur des colonnes texte longues (`description`, JSON, etc. > 8 191 octets, erreur `54000`) : utiliser `USING gin (<col> gin_trgm_ops)` avec `pg_trgm`.
+   - **Qualité Code & Observabilité** :
+     - Interdiction des blocs `catch (...) {}` vides : toujours logger l'erreur via `@vendure/core` `Logger` (`Logger.warn` / `Logger.error`) ou la propager.
+     - Utiliser le `Logger` Vendure au lieu de `console.log` dans `backend/src/`.
+     - Éviter les fichiers monolithiques et réduire les requêtes `rawConnection.query` au profit des services/repositories Vendure.
+     - Vérifier `npm run build` (`backend`), `npx tsc --noEmit`, et `docker compose config --quiet` avant tout déploiement.

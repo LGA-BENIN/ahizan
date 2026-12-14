@@ -245,35 +245,6 @@ function VendorDetailModal({ isOpen, onClose, vendorId, addToast }: { isOpen: bo
                                 </div>
                             </div>
 
-                            {/* Wallet Summary */}
-                            <div style={{ background: '#f0fdf4', padding: '20px', borderRadius: '12px', border: '1px solid #bbf7d0', marginBottom: '24px' }}>
-                                <h3 style={{ marginTop: 0, fontSize: '16px', color: '#166534', marginBottom: '12px' }}>💰 Solde & Portefeuille</h3>
-                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: '20px' }}>
-                                    <div>
-                                        <span style={{ fontSize: '12px', color: '#166534', fontWeight: 'bold' }}>Solde Prépayé Actuel</span>
-                                        <div style={{ fontSize: '24px', fontWeight: 900, color: '#15803d', marginTop: '4px' }}>{formatPrice(vendor.walletBalance || 0)}</div>
-                                        
-                                        <div style={{ marginTop: '12px' }}>
-                                            <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '13px' }}>
-                                                <input type="checkbox" checked={vendor.allowNegativeBalance} onChange={e => toggleOverdraftMutation.mutate(e.target.checked)} />
-                                                <span>Autoriser solde négatif</span>
-                                            </label>
-                                        </div>
-                                    </div>
-                                    <div>
-                                        <span style={{ fontSize: '12px', color: '#166534', fontWeight: 'bold' }}>Ajuster le solde</span>
-                                        <div style={{ display: 'flex', gap: '8px', marginTop: '6px' }}>
-                                            <input type="number" placeholder="Montant (FCFA)" value={walletAmount} onChange={e => setWalletAmount(e.target.value)} style={{ padding: '8px', border: '1px solid #cbd5e1', borderRadius: '6px', width: '120px' }} />
-                                            <input type="text" placeholder="Motif / Note" value={walletNote} onChange={e => setWalletNote(e.target.value)} style={{ padding: '8px', border: '1px solid #cbd5e1', borderRadius: '6px', flex: 1 }} />
-                                        </div>
-                                        <div style={{ display: 'flex', gap: '8px', marginTop: '8px' }}>
-                                            <button onClick={() => creditWalletMutation.mutate({ amount: Number(walletAmount), note: walletNote })} disabled={!walletAmount} style={{ background: '#16a34a', color: 'white', border: 'none', padding: '6px 12px', borderRadius: '4px', cursor: 'pointer', fontSize: '12px', fontWeight: 'bold' }}>+ Créditer</button>
-                                            <button onClick={() => debitWalletMutation.mutate({ amount: Number(walletAmount), note: walletNote })} disabled={!walletAmount} style={{ background: '#dc2626', color: 'white', border: 'none', padding: '6px 12px', borderRadius: '4px', cursor: 'pointer', fontSize: '12px', fontWeight: 'bold' }}>- Débiter</button>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-
                             {/* Detailed Profiles */}
                             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px', marginBottom: '24px' }}>
                                 <div style={{ border: '1px solid #e5e7eb', padding: '16px', borderRadius: '12px' }}>
@@ -845,14 +816,24 @@ export function VendorListComponent() {
         setTimeout(() => setToasts(prev => prev.filter(t => t.id !== id)), 3000);
     };
 
+    const [debouncedSearchTerm, setDebouncedSearchTerm] = useState('');
+    useEffect(() => {
+        const timer = setTimeout(() => {
+            setDebouncedSearchTerm(filters.searchTerm);
+            setPage(1);
+        }, 350);
+        return () => clearTimeout(timer);
+    }, [filters.searchTerm]);
+
     // Construct GraphQL variables dynamically
-    const queryVariables = {
+    const queryVariables: any = {
         options: {
             take: pageSize,
             skip: (page - 1) * pageSize,
             sort: { createdAt: 'DESC' },
             filter: {} as any
-        }
+        },
+        search: debouncedSearchTerm.trim() || undefined,
     };
 
     if (filters.status) queryVariables.options.filter.status = { eq: filters.status };
@@ -860,18 +841,8 @@ export function VendorListComponent() {
     if (filters.type) queryVariables.options.filter.type = { eq: filters.type };
     if (filters.minRating !== '') queryVariables.options.filter.rating = { gte: Number(filters.minRating) };
 
-    if (filters.searchTerm) {
-        if (filters.searchTerm.includes('@')) {
-            queryVariables.options.filter.email = { contains: filters.searchTerm };
-        } else if (filters.searchTerm.match(/^[0-9\+\-\s]+$/)) {
-            queryVariables.options.filter.phoneNumber = { contains: filters.searchTerm };
-        } else {
-            queryVariables.options.filter.name = { contains: filters.searchTerm };
-        }
-    }
-
     const { data, isLoading, error } = useQuery({
-        queryKey: ['vendors', page, filters],
+        queryKey: ['vendors', page, filters.status, filters.zone, filters.type, filters.minRating, debouncedSearchTerm],
         queryFn: () => fetchGraphQL(GET_VENDORS, queryVariables),
     });
 

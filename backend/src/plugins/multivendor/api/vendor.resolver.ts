@@ -1,4 +1,4 @@
-import { Allow, Ctx, Permission, RequestContext, PaginatedList, Product, ProductService, OrderService, CustomerService, Customer, Address, Order, OrderStateTransitionError, AssetService, Asset, TransactionalConnection, Transaction, ProductVariantService, SearchService, GlobalSettingsService, EventBus, ProductEvent, Collection, ProductVariant, ChannelService, ProductOptionGroupService, ProductOptionService } from '@vendure/core';
+import { Allow, Ctx, Permission, RequestContext, PaginatedList, Product, ProductService, OrderService, CustomerService, Customer, Address, Order, OrderStateTransitionError, AssetService, Asset, TransactionalConnection, Transaction, ProductVariantService, SearchService, GlobalSettingsService, EventBus, ProductEvent, Collection, ProductVariant, ChannelService, ProductOptionGroupService, ProductOptionService, Logger } from '@vendure/core';
 import { In, Not } from 'typeorm';
 import { Args, Mutation, Query, Resolver, ResolveField, Parent } from '@nestjs/graphql';
 import { VendorService } from '../service/vendor.service';
@@ -15,6 +15,53 @@ import { NotificationsService } from '../../notifications/notifications.service'
 import { BrevoSmsService } from '../../notifications/brevo-sms.service';
 import { OptionGroupGovernanceService } from '../service/option-group-governance.service';
 import { CategoryGovernanceService } from '../service/category-governance.service';
+
+const ALLOWED_TAX_REGIMES = ['PARTICULIER', 'TPS', 'REEL'] as const;
+
+/**
+ * Validates `taxRegime` updates (requiring `ifuNumber` for `'REEL'`) and syncs
+ * the vendor's Channel `pricesIncludeTax` (`true` for `'REEL'`, `false` otherwise).
+ */
+async function applyVendorTaxRegimeUpdate(
+    ctx: RequestContext,
+    vendor: Vendor,
+    input: any,
+    vendorService: VendorService,
+    channelService: ChannelService,
+): Promise<Vendor> {
+    if (input?.taxRegime !== undefined) {
+        if (!ALLOWED_TAX_REGIMES.includes(input.taxRegime)) {
+            throw new Error(`Invalid taxRegime "${input.taxRegime}". Allowed values: PARTICULIER, TPS, REEL.`);
+        }
+    }
+
+    const targetRegime = input?.taxRegime !== undefined ? input.taxRegime : vendor.taxRegime;
+    if (targetRegime === 'REEL') {
+        const effectiveIfu = (input?.ifuNumber !== undefined ? input.ifuNumber : vendor.ifuNumber)?.trim();
+        if (!effectiveIfu) {
+            throw new Error('IFU number (ifuNumber) is required when taxRegime is REEL.');
+        }
+    }
+
+    const updatedVendor = await vendorService.update(ctx, vendor.id.toString(), input);
+
+    if (input?.taxRegime !== undefined && updatedVendor.channelId) {
+        const pricesIncludeTax = updatedVendor.taxRegime === 'REEL';
+        const defaultChannel = await channelService.getDefaultChannel();
+        const adminCtx = new RequestContext({
+            channel: defaultChannel,
+            apiType: 'admin',
+            isAuthorized: true,
+            authorizedAsOwnerOnly: false,
+        });
+        await channelService.update(adminCtx, {
+            id: updatedVendor.channelId,
+            pricesIncludeTax,
+        });
+    }
+
+    return updatedVendor;
+}
 
 @Resolver('Vendor')
 export class VendorResolver {
@@ -90,8 +137,9 @@ export class VendorResolver {
         @Args('marketId') marketId?: string,
         @Args('locationId') locationId?: string,
         @Args('radiusKm') radiusKm?: number,
+        @Args('search') search?: string,
     ): Promise<PaginatedList<Vendor>> {
-        return this.vendorService.findAll(ctx, options, latitude, longitude, marketId, locationId, radiusKm);
+        return this.vendorService.findAll(ctx, options, latitude, longitude, marketId, locationId, radiusKm, search);
     }
 
     @Query()
@@ -155,7 +203,7 @@ export class VendorResolver {
         if (!vendor) {
             throw new Error('No vendor profile found for this user');
         }
-        return this.vendorService.update(ctx, vendor.id.toString(), input);
+        return applyVendorTaxRegimeUpdate(ctx, vendor, input, this.vendorService, this.channelService);
     }
 
     @Mutation()
@@ -258,7 +306,9 @@ export class VendorResolver {
         try {
             const rawVS = (order.customFields as any)?.vendorStatuses;
             if (rawVS) vStatusesMap = typeof rawVS === 'string' ? JSON.parse(rawVS) : rawVS;
-        } catch (_) {}
+        } catch (err) {
+            Logger.warn(`Non-fatal error: ${err instanceof Error ? err.message : String(err)}`, 'VendorResolver');
+        }
 
         if (vStatusesMap[String(vendor.id)]?.sellerStatus === 'reassigned_to_other') {
             throw new Error("Cette commande a été réassignée à un autre vendeur et ne peut plus être modifiée.");
@@ -558,6 +608,264 @@ export class VendorAdminResolver {
         }
 
         return productList;
+    }
+
+    @Query()
+    @Allow(Permission.Authenticated)
+    async adminMarketplaceProductCounts(@Ctx() ctx: RequestContext) {
+        const rows = await this.connection.rawConnection.query(`
+            SELECT
+                COUNT(*) FILTER (WHERE p."deletedAt" IS NULL)::int AS "totalProducts",
+                COUNT(*) FILTER (WHERE p."deletedAt" IS NULL AND (p."customFieldsVendorid" IS NULL OR p."customFieldsApprovalstatus" = 'approved'))::int AS "officialCount",
+                COUNT(*) FILTER (WHERE p."deletedAt" IS NULL AND p."customFieldsVendorid" IS NOT NULL AND COALESCE(p."customFieldsApprovalstatus", '') != 'approved')::int AS "vendorProposalCount",
+                COUNT(*) FILTER (WHERE p."deletedAt" IS NULL AND (
+                    p."customFieldsApprovalstatus" = 'pending'
+                    OR EXISTS (
+                        SELECT 1 FROM seller_offer so_p
+                        JOIN product_variant pv_p ON pv_p.id = so_p."productVariantId"
+                        WHERE pv_p."productId" = p.id AND pv_p."deletedAt" IS NULL AND so_p.status = 'pending'
+                    )
+                    OR EXISTS (
+                        SELECT 1 FROM product_variant pv_p2
+                        WHERE pv_p2."productId" = p.id AND pv_p2."deletedAt" IS NULL AND UPPER(COALESCE(pv_p2."customFieldsOfferstatus", '')) = 'PENDING'
+                    )
+                ))::int AS "pendingProducts",
+                COUNT(*) FILTER (WHERE p."deletedAt" IS NULL AND COALESCE(p."customFieldsApprovalstatus", 'approved') = 'approved')::int AS "approvedProducts"
+            FROM product p
+        `);
+        const unvalRows = await this.connection.rawConnection.query(`
+            SELECT COUNT(DISTINCT pv.id)::int AS cnt
+            FROM product_variant pv
+            JOIN product p ON p.id = pv."productId"
+            LEFT JOIN seller_offer so ON so."productVariantId" = pv.id
+            WHERE p."deletedAt" IS NULL AND pv."deletedAt" IS NULL
+              AND (UPPER(COALESCE(pv."customFieldsOfferstatus", '')) = 'PENDING' OR so.status = 'pending')
+        `);
+        const r = rows[0] || {};
+        return {
+            totalProducts: Number(r.totalProducts || 0),
+            officialCount: Number(r.officialCount || 0),
+            vendorProposalCount: Number(r.vendorProposalCount || 0),
+            pendingProducts: Number(r.pendingProducts || 0),
+            unvalidatedVariantsCount: Number(unvalRows[0]?.cnt || 0),
+            approvedProducts: Number(r.approvedProducts || 0),
+        };
+    }
+
+    @Query()
+    @Allow(Permission.Authenticated)
+    async adminMarketplaceProducts(
+        @Ctx() ctx: RequestContext,
+        @Args('filter') filter?: any,
+    ): Promise<PaginatedList<Product>> {
+        const lang = ctx.languageCode || 'fr';
+        const take = Math.min(Math.max(Number(filter?.take || 25), 1), 100);
+        const skip = Math.max(Number(filter?.skip || 0), 0);
+
+        const params: any[] = [lang];
+        const whereClauses: string[] = [`p."deletedAt" IS NULL`];
+
+        const addParam = (val: any) => {
+            params.push(val);
+            return `$${params.length}`;
+        };
+
+        // 1. Tab filter
+        const tab = filter?.tab || 'all';
+        if (tab === 'official') {
+            whereClauses.push(`(p."customFieldsVendorid" IS NULL OR p."customFieldsApprovalstatus" = 'approved')`);
+        } else if (tab === 'vendor_proposals') {
+            whereClauses.push(`(p."customFieldsVendorid" IS NOT NULL AND COALESCE(p."customFieldsApprovalstatus", '') != 'approved')`);
+        } else if (tab === 'pending') {
+            whereClauses.push(`(
+                p."customFieldsApprovalstatus" = 'pending'
+                OR EXISTS (
+                    SELECT 1 FROM seller_offer so_p
+                    JOIN product_variant pv_p ON pv_p.id = so_p."productVariantId"
+                    WHERE pv_p."productId" = p.id AND pv_p."deletedAt" IS NULL AND so_p.status = 'pending'
+                )
+                OR EXISTS (
+                    SELECT 1 FROM product_variant pv_p2
+                    WHERE pv_p2."productId" = p.id AND pv_p2."deletedAt" IS NULL AND UPPER(COALESCE(pv_p2."customFieldsOfferstatus", '')) = 'PENDING'
+                )
+            )`);
+        } else if (tab === 'unvalidated_variants') {
+            whereClauses.push(`EXISTS (
+                SELECT 1 FROM product_variant pv_u
+                LEFT JOIN seller_offer so_u ON so_u."productVariantId" = pv_u.id
+                WHERE pv_u."productId" = p.id AND pv_u."deletedAt" IS NULL
+                  AND (UPPER(COALESCE(pv_u."customFieldsOfferstatus", '')) = 'PENDING' OR so_u.status = 'pending')
+            )`);
+        }
+
+        // 2. Global search filter (name, #ID, SKU, vendor name, variant option)
+        const rawSearch = (filter?.search || '').trim();
+        if (rawSearch.length > 0) {
+            const pLike = addParam(`%${rawSearch}%`);
+            const cleanIdStr = rawSearch.replace(/^#/, '').trim();
+            const isNumericId = /^\d+$/.test(cleanIdStr);
+            const idCondition = isNumericId ? `OR p.id = ${addParam(Number(cleanIdStr))}` : '';
+            whereClauses.push(`(
+                pt.name ILIKE ${pLike}
+                ${idCondition}
+                OR EXISTS (
+                    SELECT 1 FROM product_variant pv_s
+                    WHERE pv_s."productId" = p.id AND pv_s."deletedAt" IS NULL AND pv_s.sku ILIKE ${pLike}
+                )
+                OR EXISTS (
+                    SELECT 1 FROM vendor v_s
+                    WHERE v_s.id = p."customFieldsVendorid" AND v_s.name ILIKE ${pLike}
+                )
+                OR EXISTS (
+                    SELECT 1 FROM seller_offer so_s
+                    JOIN product_variant pv_s2 ON pv_s2.id = so_s."productVariantId"
+                    JOIN vendor v_s2 ON v_s2.id = so_s."vendorId"
+                    WHERE pv_s2."productId" = p.id AND pv_s2."deletedAt" IS NULL AND v_s2.name ILIKE ${pLike}
+                )
+                OR EXISTS (
+                    SELECT 1 FROM product_variant pv_o
+                    JOIN product_variant_options_product_option pvo ON pvo."productVariantId" = pv_o.id
+                    JOIN product_option_translation pot ON pot."baseId" = pvo."productOptionId"
+                    WHERE pv_o."productId" = p.id AND pv_o."deletedAt" IS NULL AND pot.name ILIKE ${pLike}
+                )
+            )`);
+        }
+
+        // 3. Vendor filter
+        const vendorId = filter?.vendorId;
+        if (vendorId && vendorId !== 'all') {
+            if (vendorId === 'ahizan_official') {
+                whereClauses.push(`p."customFieldsVendorid" IS NULL`);
+            } else if (/^\d+$/.test(String(vendorId))) {
+                const pVid = addParam(Number(vendorId));
+                whereClauses.push(`(
+                    p."customFieldsVendorid" = ${pVid}
+                    OR EXISTS (
+                        SELECT 1 FROM seller_offer so_v
+                        JOIN product_variant pv_v ON pv_v.id = so_v."productVariantId"
+                        WHERE pv_v."productId" = p.id AND pv_v."deletedAt" IS NULL AND so_v."vendorId" = ${pVid}
+                    )
+                )`);
+            }
+        }
+
+        // 4. Category (Collection) filter
+        const collectionId = filter?.collectionId;
+        if (collectionId && collectionId !== 'all' && /^\d+$/.test(String(collectionId))) {
+            const pCid = addParam(Number(collectionId));
+            whereClauses.push(`EXISTS (
+                SELECT 1 FROM collection_product_variants_product_variant cpv
+                JOIN product_variant pv_c ON pv_c.id = cpv."productVariantId"
+                WHERE pv_c."productId" = p.id AND pv_c."deletedAt" IS NULL AND cpv."collectionId" = ${pCid}
+            )`);
+        }
+
+        // 5. Status filter
+        const status = filter?.status;
+        if (status && status !== 'all') {
+            if (status === 'approved') {
+                whereClauses.push(`(
+                    COALESCE(p."customFieldsApprovalstatus", 'approved') = 'approved'
+                    OR EXISTS (
+                        SELECT 1 FROM seller_offer so_a
+                        JOIN product_variant pv_a ON pv_a.id = so_a."productVariantId"
+                        WHERE pv_a."productId" = p.id AND pv_a."deletedAt" IS NULL AND so_a.status = 'approved'
+                    )
+                )`);
+            } else if (status === 'pending') {
+                whereClauses.push(`(
+                    p."customFieldsApprovalstatus" = 'pending'
+                    OR EXISTS (
+                        SELECT 1 FROM seller_offer so_p3
+                        JOIN product_variant pv_p3 ON pv_p3.id = so_p3."productVariantId"
+                        WHERE pv_p3."productId" = p.id AND pv_p3."deletedAt" IS NULL AND so_p3.status = 'pending'
+                    )
+                )`);
+            } else if (status === 'rejected') {
+                whereClauses.push(`(
+                    p."customFieldsApprovalstatus" = 'rejected'
+                    OR EXISTS (
+                        SELECT 1 FROM seller_offer so_r
+                        JOIN product_variant pv_r ON pv_r.id = so_r."productVariantId"
+                        WHERE pv_r."productId" = p.id AND pv_r."deletedAt" IS NULL AND so_r.status = 'rejected'
+                    )
+                )`);
+            }
+        }
+
+        // 6. Promotion filter
+        const promotion = filter?.promotion;
+        if (promotion === 'on_promo' || promotion === 'regular') {
+            const promoCond = `EXISTS (
+                SELECT 1 FROM product_variant pv_pr
+                LEFT JOIN seller_offer so_pr ON so_pr."productVariantId" = pv_pr.id
+                WHERE pv_pr."productId" = p.id AND pv_pr."deletedAt" IS NULL
+                  AND (
+                      pv_pr."customFieldsOnpromotion" = true
+                      OR COALESCE(pv_pr."customFieldsPromotionalprice", 0) > 0
+                      OR so_pr."onPromotion" = true
+                      OR COALESCE(so_pr."promotionalPrice", 0) > 0
+                  )
+            )`;
+            whereClauses.push(promotion === 'on_promo' ? promoCond : `NOT ${promoCond}`);
+        }
+
+        const whereSql = whereClauses.join(' AND ');
+
+        // 7. Sorting
+        let orderBySql = `p."updatedAt" DESC`;
+        switch (filter?.sortBy) {
+            case 'created_asc': orderBySql = `p."createdAt" ASC`; break;
+            case 'name_asc': orderBySql = `pt.name ASC NULLS LAST, p.id DESC`; break;
+            case 'name_desc': orderBySql = `pt.name DESC NULLS LAST, p.id DESC`; break;
+            case 'variants_desc': orderBySql = `(SELECT COUNT(*) FROM product_variant pv_cnt WHERE pv_cnt."productId" = p.id AND pv_cnt."deletedAt" IS NULL) DESC, p.id DESC`; break;
+            case 'price_asc': orderBySql = `COALESCE((SELECT MIN(pvp.price) FROM product_variant pv_p2 JOIN product_variant_price pvp ON pvp."variantId" = pv_p2.id WHERE pv_p2."productId" = p.id AND pv_p2."deletedAt" IS NULL), 0) ASC, p.id DESC`; break;
+            case 'price_desc': orderBySql = `COALESCE((SELECT MIN(pvp.price) FROM product_variant pv_p2 JOIN product_variant_price pvp ON pvp."variantId" = pv_p2.id WHERE pv_p2."productId" = p.id AND pv_p2."deletedAt" IS NULL), 0) DESC, p.id DESC`; break;
+            case 'promo_first': orderBySql = `(CASE WHEN EXISTS (SELECT 1 FROM product_variant pv_pf LEFT JOIN seller_offer so_pf ON so_pf."productVariantId" = pv_pf.id WHERE pv_pf."productId" = p.id AND pv_pf."deletedAt" IS NULL AND (pv_pf."customFieldsOnpromotion" = true OR so_pf."onPromotion" = true)) THEN 0 ELSE 1 END) ASC, p."updatedAt" DESC`; break;
+            default: orderBySql = `p."updatedAt" DESC`; break;
+        }
+
+        const countSql = `
+            SELECT COUNT(DISTINCT p.id)::int AS total
+            FROM product p
+            LEFT JOIN product_translation pt ON pt."baseId" = p.id AND pt."languageCode" = $1
+            WHERE ${whereSql}
+        `;
+        const countRes = await this.connection.rawConnection.query(countSql, params);
+        const totalItems = Number(countRes[0]?.total || 0);
+
+        if (totalItems === 0) {
+            return { items: [], totalItems: 0 };
+        }
+
+        const pTake = addParam(take);
+        const pSkip = addParam(skip);
+        const idsSql = `
+            SELECT p.id
+            FROM product p
+            LEFT JOIN product_translation pt ON pt."baseId" = p.id AND pt."languageCode" = $1
+            WHERE ${whereSql}
+            ORDER BY ${orderBySql}
+            LIMIT ${pTake} OFFSET ${pSkip}
+        `;
+        const idRows = await this.connection.rawConnection.query(idsSql, params);
+        const ids = idRows.map((r: any) => String(r.id));
+
+        if (ids.length === 0) {
+            return { items: [], totalItems };
+        }
+
+        const hydrated = await this.productService.findAll(ctx, {
+            filter: { id: { in: ids } },
+            take: ids.length,
+        });
+        const byId = new Map(hydrated.items.map((p: any) => [String(p.id), p]));
+        const orderedItems = ids.map((id: string) => byId.get(id)).filter(Boolean) as Product[];
+
+        return {
+            items: orderedItems,
+            totalItems,
+        };
     }
 
     @Query()
@@ -1008,8 +1316,9 @@ export class VendorAdminResolver {
         @Args('marketId') marketId?: string,
         @Args('locationId') locationId?: string,
         @Args('radiusKm') radiusKm?: number,
+        @Args('search') search?: string,
     ): Promise<PaginatedList<Vendor>> {
-        return this.vendorService.findAll(ctx, options, latitude, longitude, marketId, locationId, radiusKm);
+        return this.vendorService.findAll(ctx, options, latitude, longitude, marketId, locationId, radiusKm, search);
     }
 
     @Query()
@@ -1045,7 +1354,11 @@ export class VendorAdminResolver {
         @Args('id') id: string,
         @Args('input') input: any
     ): Promise<Vendor> {
-        return this.vendorService.update(ctx, id, input);
+        const vendor = await this.vendorService.findOne(ctx, id);
+        if (!vendor) {
+            throw new Error(`Vendor with id ${id} not found`);
+        }
+        return applyVendorTaxRegimeUpdate(ctx, vendor, input, this.vendorService, this.channelService);
     }
 
     @Mutation()
@@ -1331,9 +1644,13 @@ export class VendorAdminResolver {
                                 [collectionId, variantId]
                             );
                         }
-                    } catch (joinErr) {}
+                    } catch (joinErr) {
+                        Logger.warn(`Non-fatal error: ${joinErr instanceof Error ? joinErr.message : String(joinErr)}`, 'VendorResolver');
+                    }
                 }
-            } catch (err) {}
+            } catch (err) {
+                Logger.warn(`Non-fatal error: ${err instanceof Error ? err.message : String(err)}`, 'VendorResolver');
+            }
         }
 
         // Run search reindex in background without blocking the GraphQL request
@@ -1351,7 +1668,9 @@ export class VendorAdminResolver {
                     `DELETE FROM collection_product_variants_product_variant WHERE "productVariantId" = $1`,
                     [variantId]
                 );
-            } catch (joinErr) {}
+            } catch (joinErr) {
+                Logger.warn(`Non-fatal error: ${joinErr instanceof Error ? joinErr.message : String(joinErr)}`, 'VendorResolver');
+            }
         }
 
         const collections = await this.connection.getRepository(ctx, Collection).find();
@@ -1385,7 +1704,9 @@ export class VendorAdminResolver {
                     { id: coll.id as any },
                     { filters: updatedFilters }
                 );
-            } catch (err) {}
+            } catch (err) {
+                Logger.warn(`Non-fatal error: ${err instanceof Error ? err.message : String(err)}`, 'VendorResolver');
+            }
         }
     }
 
@@ -1417,7 +1738,9 @@ export class VendorAdminResolver {
                                 if (Array.isArray(ids)) {
                                     ids.forEach(id => facetValueIds.add(id));
                                 }
-                            } catch (e) {}
+                            } catch (e) {
+                                Logger.warn(`Non-fatal error: ${e instanceof Error ? e.message : String(e)}`, 'VendorResolver');
+                            }
                         }
                     }
                 }
@@ -2013,7 +2336,7 @@ export class VendorAdminResolver {
                     }
                 }
             } catch (e) {
-                // Non-blocking
+                Logger.warn(`Non-fatal error: ${e instanceof Error ? e.message : String(e)}`, 'VendorResolver');
             }
         }
 
@@ -2418,7 +2741,9 @@ export class VendorAdminResolver {
                         }
                     }
                 }
-            } catch (_) {}
+            } catch (err) {
+                Logger.warn(`Non-fatal error: ${err instanceof Error ? err.message : String(err)}`, 'VendorResolver');
+            }
         }
 
         if (collectionIds && collectionIds.length > 0) {
@@ -2573,7 +2898,9 @@ export class VendorAdminResolver {
             for (const vid of vendorIdsToInvalidate) {
                 this.vendorService.invalidateVendorProductsCache(vid);
             }
-        } catch (_) {}
+        } catch (err) {
+            Logger.warn(`Non-fatal error: ${err instanceof Error ? err.message : String(err)}`, 'VendorResolver');
+        }
 
         const finalProduct = await this.productService.findOne(ctx, id) as Product;
         this.eventBus.publish(new ProductEvent(ctx, finalProduct, 'updated', { id }));
@@ -2690,7 +3017,9 @@ export class VendorAdminResolver {
                          ON CONFLICT DO NOTHING`,
                         [offer.productVariant.id, parentProdId]
                     );
-                } catch (_) {}
+                } catch (err) {
+                    Logger.warn(`Non-fatal error: ${err instanceof Error ? err.message : String(err)}`, 'VendorResolver');
+                }
 
                 // Ensure variant is in Default Channel 1
                 try {
@@ -2699,7 +3028,9 @@ export class VendorAdminResolver {
                          VALUES ($1, 1) ON CONFLICT DO NOTHING`,
                         [offer.productVariant.id]
                     );
-                } catch (_) {}
+                } catch (err) {
+                    Logger.warn(`Non-fatal error: ${err instanceof Error ? err.message : String(err)}`, 'VendorResolver');
+                }
 
                 const approvedCountRes = await this.connection.rawConnection.query(
                     `SELECT COUNT(*) as count FROM product_variant WHERE "productId" = $1 AND enabled = true`,
@@ -2759,7 +3090,9 @@ export class VendorAdminResolver {
                                         offerName = vName || pName || 'Déclinaison';
                                     }
                                 }
-                            } catch (_) {}
+                            } catch (err) {
+                                Logger.warn(`Non-fatal error: ${err instanceof Error ? err.message : String(err)}`, 'VendorResolver');
+                            }
 
                             if (!offerName) {
                                 offerName = 'Déclinaison';
@@ -2839,7 +3172,9 @@ export class VendorAdminResolver {
                 try {
                     await MultivendorPlugin.runFullSearchSync(this.connection);
                     console.log('[adminReviewSellerOffer] Global Channel 1 search sync completed for offer', offer.id);
-                } catch (_) {}
+                } catch (err) {
+                    Logger.warn(`Non-fatal error: ${err instanceof Error ? err.message : String(err)}`, 'VendorResolver');
+                }
             }, 3000);
         }
 

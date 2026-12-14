@@ -8,6 +8,7 @@ import { Page } from '../entities/page.entity';
 import { PageSection } from '../entities/section.entity';
 import { PagePreset } from '../entities/page-preset.entity';
 import { SiteSeason } from '../entities/site-season.entity';
+import { manageCMSPermission } from '../cms.permissions';
 
 let shopCollectionsTreeCache: { data: any[]; expiresAt: number } | null = null;
 
@@ -27,7 +28,7 @@ export class CMSAdminResolver {
 
     @Mutation()
     @Transaction()
-    @Allow(Permission.Public)
+    @Allow(manageCMSPermission.Permission, Permission.UpdateSettings)
     async createCmsAsset(@Ctx() ctx: RequestContext, @Args('file') file: any): Promise<Asset> {
         const channel = await this.channelService.getDefaultChannel();
         const superAdminCtx = new RequestContext({
@@ -82,131 +83,142 @@ export class CMSAdminResolver {
     }
 
     @Query()
-    @Allow(Permission.Public)
+    @Allow(manageCMSPermission.Permission, Permission.UpdateSettings)
     async pages(@Ctx() ctx: RequestContext, @Args() args: any): Promise<PaginatedList<Page>> {
         return this.cmsService.findAll(ctx, args.options);
     }
 
     @Query()
-    @Allow(Permission.Public)
+    @Allow(manageCMSPermission.Permission, Permission.UpdateSettings)
     async page(@Ctx() ctx: RequestContext, @Args() args: { id: ID }): Promise<Page | null> {
         return this.cmsService.findOne(ctx, args.id);
     }
 
     @Mutation()
     @Transaction()
-    @Allow(Permission.Public)
+    @Allow(manageCMSPermission.Permission, Permission.UpdateSettings)
     async createPage(@Ctx() ctx: RequestContext, @Args('input') input: any): Promise<Page> {
         return this.cmsService.createPage(ctx, input);
     }
 
     @Mutation()
     @Transaction()
-    @Allow(Permission.Public)
+    @Allow(manageCMSPermission.Permission, Permission.UpdateSettings)
     async updatePage(@Ctx() ctx: RequestContext, @Args('input') input: any): Promise<Page> {
         return this.cmsService.updatePage(ctx, input);
     }
 
     @Mutation()
     @Transaction()
-    @Allow(Permission.Public)
+    @Allow(manageCMSPermission.Permission, Permission.UpdateSettings)
     async deletePage(@Ctx() ctx: RequestContext, @Args() args: { id: ID }): Promise<DeletionResponse> {
         return this.cmsService.deletePage(ctx, args.id);
     }
 
     @Mutation()
     @Transaction()
-    @Allow(Permission.Public)
+    @Allow(manageCMSPermission.Permission, Permission.UpdateSettings)
     async createSection(@Ctx() ctx: RequestContext, @Args('input') input: any): Promise<PageSection> {
         return this.cmsService.createSection(ctx, input);
     }
 
     @Mutation()
     @Transaction()
-    @Allow(Permission.Public)
+    @Allow(manageCMSPermission.Permission, Permission.UpdateSettings)
     async updateSection(@Ctx() ctx: RequestContext, @Args('input') input: any): Promise<PageSection> {
         return this.cmsService.updateSection(ctx, input);
     }
 
     @Mutation()
     @Transaction()
-    @Allow(Permission.Public)
+    @Allow(manageCMSPermission.Permission, Permission.UpdateSettings)
     async deleteSection(@Ctx() ctx: RequestContext, @Args() args: { id: ID }): Promise<DeletionResponse> {
         return this.cmsService.deleteSection(ctx, args.id);
     }
 
     @Mutation()
     @Transaction()
-    @Allow(Permission.Public)
+    @Allow(manageCMSPermission.Permission, Permission.UpdateSettings)
     async initializeHomePage(@Ctx() ctx: RequestContext, @Args() args: { pageId: ID }): Promise<Page | null> {
         return this.cmsService.initializeHomePage(ctx, args.pageId);
     }
 
     @Query()
-        async pagePresets(@Ctx() ctx: RequestContext): Promise<PagePreset[]> {
+    @Allow(manageCMSPermission.Permission, Permission.UpdateSettings)
+    async pagePresets(@Ctx() ctx: RequestContext): Promise<PagePreset[]> {
         return this.cmsService.findAllPresets(ctx);
     }
 
     @Mutation()
     @Transaction()
-        async createPreset(@Ctx() ctx: RequestContext, @Args('input') input: any): Promise<PagePreset> {
+    @Allow(manageCMSPermission.Permission, Permission.UpdateSettings)
+    async createPreset(@Ctx() ctx: RequestContext, @Args('input') input: any): Promise<PagePreset> {
         return this.cmsService.createPreset(ctx, input);
     }
 
     @Mutation()
     @Transaction()
-        async updatePreset(@Ctx() ctx: RequestContext, @Args('input') input: any): Promise<PagePreset> {
+    @Allow(manageCMSPermission.Permission, Permission.UpdateSettings)
+    async updatePreset(@Ctx() ctx: RequestContext, @Args('input') input: any): Promise<PagePreset> {
         return this.cmsService.updatePreset(ctx, input);
     }
 
     @Mutation()
     @Transaction()
-        async deletePreset(@Ctx() ctx: RequestContext, @Args() args: { id: ID }): Promise<DeletionResponse> {
+    @Allow(manageCMSPermission.Permission, Permission.UpdateSettings)
+    async deletePreset(@Ctx() ctx: RequestContext, @Args() args: { id: ID }): Promise<DeletionResponse> {
         return this.cmsService.deletePreset(ctx, args.id);
     }
 
     @Mutation()
     @Transaction()
-        async applyPreset(@Ctx() ctx: RequestContext, @Args() args: { presetId: ID, pageId: ID }): Promise<Page | null> {
+    @Allow(manageCMSPermission.Permission, Permission.UpdateSettings)
+    async applyPreset(@Ctx() ctx: RequestContext, @Args() args: { presetId: ID, pageId: ID }): Promise<Page | null> {
         return this.cmsService.applyPreset(ctx, args.presetId, args.pageId);
     }
 
     @Mutation()
     @Transaction()
-        async savePageAsPreset(@Ctx() ctx: RequestContext, @Args() args: { pageId: ID, name: string, description?: string }): Promise<PagePreset> {
+    @Allow(manageCMSPermission.Permission, Permission.UpdateSettings)
+    async savePageAsPreset(@Ctx() ctx: RequestContext, @Args() args: { pageId: ID, name: string, description?: string }): Promise<PagePreset> {
         return this.cmsService.savePageAsPreset(ctx, args.pageId, args.name, args.description);
     }
 
     @Query()
-        async previewPreset(@Ctx() ctx: RequestContext, @Args() args: { presetId: ID }): Promise<Page | null> {
+    @Allow(manageCMSPermission.Permission, Permission.UpdateSettings)
+    async previewPreset(@Ctx() ctx: RequestContext, @Args() args: { presetId: ID }): Promise<Page | null> {
         return this.cmsService.previewPreset(ctx, args.presetId);
     }
 
     @Query()
-        async siteSeasons(@Ctx() ctx: RequestContext): Promise<SiteSeason[]> {
+    @Allow(manageCMSPermission.Permission, Permission.UpdateSettings)
+    async siteSeasons(@Ctx() ctx: RequestContext): Promise<SiteSeason[]> {
         return this.cmsService.findAllSeasons(ctx);
     }
 
     @Mutation()
     @Transaction()
-        async createSeason(@Ctx() ctx: RequestContext, @Args('input') input: any): Promise<SiteSeason> {
+    @Allow(manageCMSPermission.Permission, Permission.UpdateSettings)
+    async createSeason(@Ctx() ctx: RequestContext, @Args('input') input: any): Promise<SiteSeason> {
         return this.cmsService.createSeason(ctx, input);
     }
 
     @Mutation()
     @Transaction()
-        async updateSeason(@Ctx() ctx: RequestContext, @Args('input') input: any): Promise<SiteSeason> {
+    @Allow(manageCMSPermission.Permission, Permission.UpdateSettings)
+    async updateSeason(@Ctx() ctx: RequestContext, @Args('input') input: any): Promise<SiteSeason> {
         return this.cmsService.updateSeason(ctx, input);
     }
 
     @Mutation()
     @Transaction()
-        async deleteSeason(@Ctx() ctx: RequestContext, @Args() args: { id: ID }): Promise<DeletionResponse> {
+    @Allow(manageCMSPermission.Permission, Permission.UpdateSettings)
+    async deleteSeason(@Ctx() ctx: RequestContext, @Args() args: { id: ID }): Promise<DeletionResponse> {
         return this.cmsService.deleteSeason(ctx, args.id);
     }
 
     @Query()
-    @Allow(Permission.Public)
+    @Allow(manageCMSPermission.Permission, Permission.UpdateSettings)
     async cmsFacetValues(@Ctx() ctx: RequestContext): Promise<any[]> {
         const { FacetValue } = await import('@vendure/core');
         const connection = (this.cmsService as any).connection;
@@ -297,145 +309,168 @@ export class CMSAdminResolver {
     // --- Draft System ---
 
     @Query()
-        async getActiveDraft(@Ctx() ctx: RequestContext): Promise<PagePreset | null> {
+    @Allow(manageCMSPermission.Permission, Permission.UpdateSettings)
+    async getActiveDraft(@Ctx() ctx: RequestContext): Promise<PagePreset | null> {
         return this.cmsService.getActiveDraft(ctx);
     }
 
     @Mutation()
     @Transaction()
-        async createDraftFromPreset(@Ctx() ctx: RequestContext, @Args() args: { presetId: ID }): Promise<PagePreset> {
+    @Allow(manageCMSPermission.Permission, Permission.UpdateSettings)
+    async createDraftFromPreset(@Ctx() ctx: RequestContext, @Args() args: { presetId: ID }): Promise<PagePreset> {
         return this.cmsService.createDraftFromPreset(ctx, args.presetId);
     }
 
     @Mutation()
     @Transaction()
-        async createDraftFromCurrentPage(@Ctx() ctx: RequestContext, @Args() args: { pageId: ID }): Promise<PagePreset> {
+    @Allow(manageCMSPermission.Permission, Permission.UpdateSettings)
+    async createDraftFromCurrentPage(@Ctx() ctx: RequestContext, @Args() args: { pageId: ID }): Promise<PagePreset> {
         return this.cmsService.createDraftFromCurrentPage(ctx, args.pageId);
     }
 
     @Mutation()
     @Transaction()
-        async updateDraftSection(@Ctx() ctx: RequestContext, @Args() args: { draftId: ID, sectionType: string, sectionDataJson: string }): Promise<PagePreset> {
+    @Allow(manageCMSPermission.Permission, Permission.UpdateSettings)
+    async updateDraftSection(@Ctx() ctx: RequestContext, @Args() args: { draftId: ID, sectionType: string, sectionDataJson: string }): Promise<PagePreset> {
         return this.cmsService.updateDraftSection(ctx, args.draftId, args.sectionType, args.sectionDataJson);
     }
 
     @Mutation()
     @Transaction()
-        async publishDraft(@Ctx() ctx: RequestContext, @Args() args: { draftId: ID, pageId: ID }): Promise<Page | null> {
+    @Allow(manageCMSPermission.Permission, Permission.UpdateSettings)
+    async publishDraft(@Ctx() ctx: RequestContext, @Args() args: { draftId: ID, pageId: ID }): Promise<Page | null> {
         return this.cmsService.publishDraft(ctx, args.draftId, args.pageId);
     }
 
     @Mutation()
     @Transaction()
-        async createPresetFromDraft(@Ctx() ctx: RequestContext, @Args() args: { draftId: ID, name: string, description?: string }): Promise<PagePreset> {
+    @Allow(manageCMSPermission.Permission, Permission.UpdateSettings)
+    async createPresetFromDraft(@Ctx() ctx: RequestContext, @Args() args: { draftId: ID, name: string, description?: string }): Promise<PagePreset> {
         return this.cmsService.createPresetFromDraft(ctx, args.draftId, args.name, args.description);
     }
 
     @Mutation()
     @Transaction()
-        async updatePresetFromDraft(@Ctx() ctx: RequestContext, @Args() args: { draftId: ID, presetId: ID }): Promise<PagePreset> {
+    @Allow(manageCMSPermission.Permission, Permission.UpdateSettings)
+    async updatePresetFromDraft(@Ctx() ctx: RequestContext, @Args() args: { draftId: ID, presetId: ID }): Promise<PagePreset> {
         return this.cmsService.updatePresetFromDraft(ctx, args.draftId, args.presetId);
     }
 
     @Mutation()
     @Transaction()
-        async archivePreset(@Ctx() ctx: RequestContext, @Args() args: { presetId: ID }): Promise<PagePreset> {
+    @Allow(manageCMSPermission.Permission, Permission.UpdateSettings)
+    async archivePreset(@Ctx() ctx: RequestContext, @Args() args: { presetId: ID }): Promise<PagePreset> {
         return this.cmsService.archivePreset(ctx, args.presetId);
     }
 
     @Mutation()
     @Transaction()
-        async restorePresetVersion(@Ctx() ctx: RequestContext, @Args() args: { presetId: ID }): Promise<PagePreset> {
+    @Allow(manageCMSPermission.Permission, Permission.UpdateSettings)
+    async restorePresetVersion(@Ctx() ctx: RequestContext, @Args() args: { presetId: ID }): Promise<PagePreset> {
         return this.cmsService.restorePresetVersion(ctx, args.presetId);
     }
 
     // --- SeasonSchedule ---
 
     @Query()
-        async seasonSchedules(@Ctx() ctx: RequestContext): Promise<any[]> {
+    @Allow(manageCMSPermission.Permission, Permission.UpdateSettings)
+    async seasonSchedules(@Ctx() ctx: RequestContext): Promise<any[]> {
         return this.cmsService.findAllSeasonSchedules(ctx);
     }
 
     @Mutation()
     @Transaction()
-        async createSeasonSchedule(@Ctx() ctx: RequestContext, @Args('input') input: any): Promise<any> {
+    @Allow(manageCMSPermission.Permission, Permission.UpdateSettings)
+    async createSeasonSchedule(@Ctx() ctx: RequestContext, @Args('input') input: any): Promise<any> {
         return this.cmsService.createSeasonSchedule(ctx, input);
     }
 
     @Mutation()
     @Transaction()
-        async updateSeasonSchedule(@Ctx() ctx: RequestContext, @Args('input') input: any): Promise<any> {
+    @Allow(manageCMSPermission.Permission, Permission.UpdateSettings)
+    async updateSeasonSchedule(@Ctx() ctx: RequestContext, @Args('input') input: any): Promise<any> {
         return this.cmsService.updateSeasonSchedule(ctx, input);
     }
 
     @Mutation()
     @Transaction()
-        async deleteSeasonSchedule(@Ctx() ctx: RequestContext, @Args() args: { id: ID }): Promise<DeletionResponse> {
+    @Allow(manageCMSPermission.Permission, Permission.UpdateSettings)
+    async deleteSeasonSchedule(@Ctx() ctx: RequestContext, @Args() args: { id: ID }): Promise<DeletionResponse> {
         return this.cmsService.deleteSeasonSchedule(ctx, args.id);
     }
 
     // --- Habillage System ---
 
     @Query()
+    @Allow(manageCMSPermission.Permission, Permission.UpdateSettings)
     async activeHabillage(@Ctx() ctx: RequestContext): Promise<PagePreset | null> {
         return this.cmsService.getActiveHabillage(ctx);
     }
 
     @Query()
+    @Allow(manageCMSPermission.Permission, Permission.UpdateSettings)
     async habillages(@Ctx() ctx: RequestContext, @Args() args: { status?: string, isBackup?: boolean }): Promise<PagePreset[]> {
         return this.cmsService.findHabillages(ctx, args.status, args.isBackup);
     }
 
     @Mutation()
     @Transaction()
+    @Allow(manageCMSPermission.Permission, Permission.UpdateSettings)
     async createInstantHabillage(@Ctx() ctx: RequestContext, @Args() args: { name: string }): Promise<PagePreset> {
         return this.cmsService.createInstantHabillage(ctx, args.name);
     }
 
     @Mutation()
     @Transaction()
+    @Allow(manageCMSPermission.Permission, Permission.UpdateSettings)
     async openHabillage(@Ctx() ctx: RequestContext, @Args() args: { presetId: ID }): Promise<PagePreset> {
         return this.cmsService.openHabillage(ctx, args.presetId);
     }
 
     @Mutation()
     @Transaction()
+    @Allow(manageCMSPermission.Permission, Permission.UpdateSettings)
     async setHabillageDefault(@Ctx() ctx: RequestContext, @Args() args: { presetId: ID }): Promise<PagePreset> {
         return this.cmsService.setHabillageDefault(ctx, args.presetId);
     }
 
     @Mutation()
     @Transaction()
+    @Allow(manageCMSPermission.Permission, Permission.UpdateSettings)
     async unsetHabillageDefault(@Ctx() ctx: RequestContext, @Args() args: { presetId: ID }): Promise<PagePreset> {
         return this.cmsService.unsetHabillageDefault(ctx, args.presetId);
     }
 
     @Mutation()
     @Transaction()
+    @Allow(manageCMSPermission.Permission, Permission.UpdateSettings)
     async undoHabillage(@Ctx() ctx: RequestContext, @Args() args: { presetId: ID }): Promise<PagePreset> {
         return this.cmsService.undoHabillage(ctx, args.presetId);
     }
 
     @Mutation()
     @Transaction()
+    @Allow(manageCMSPermission.Permission, Permission.UpdateSettings)
     async redoHabillage(@Ctx() ctx: RequestContext, @Args() args: { presetId: ID }): Promise<PagePreset> {
         return this.cmsService.redoHabillage(ctx, args.presetId);
     }
 
     @Mutation()
     @Transaction()
+    @Allow(manageCMSPermission.Permission, Permission.UpdateSettings)
     async autoSaveHabillage(@Ctx() ctx: RequestContext, @Args() args: { presetId: ID, sectionsJson: string }): Promise<PagePreset> {
         return this.cmsService.autoSaveHabillage(ctx, args.presetId, args.sectionsJson);
     }
 
     @Mutation()
-    @Allow(Permission.UpdateSettings)
+    @Allow(manageCMSPermission.Permission, Permission.UpdateSettings)
     async publishHabillage(@Ctx() ctx: RequestContext, @Args() args: { presetId: ID, pageId: ID, sectionsJson?: string }): Promise<Page> {
         return this.cmsService.publishHabillage(ctx, args.presetId, args.pageId, args.sectionsJson);
     }
 
     @Mutation()
     @Transaction()
+    @Allow(manageCMSPermission.Permission, Permission.UpdateSettings)
     async deleteHabillage(@Ctx() ctx: RequestContext, @Args() args: { id: ID }): Promise<DeletionResponse> {
         return this.cmsService.deleteHabillage(ctx, args.id);
     }

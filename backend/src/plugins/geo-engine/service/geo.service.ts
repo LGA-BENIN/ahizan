@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { TransactionalConnection, RequestContext } from '@vendure/core';
+import { TransactionalConnection, RequestContext, Logger } from '@vendure/core';
 import { In } from 'typeorm';
 import { GeoZone, GeoZoneType, GeoZoneStatus } from '../entities/geo-zone.entity';
 import { Market } from '../entities/market.entity';
@@ -201,12 +201,12 @@ export class GeoService {
                                 }
                             }
                         } catch (persistErr) {
-                            // Non-blocking persistence error
+                            Logger.warn(`Non-blocking persistence error: ${persistErr instanceof Error ? persistErr.message : String(persistErr)}`, 'GeoService');
                         }
                     }
                 }
             } catch (err) {
-                // Non-blocking OSM fallback error
+                Logger.warn(`Non-blocking OSM fallback error: ${err instanceof Error ? err.message : String(err)}`, 'GeoService');
             }
         }
 
@@ -256,7 +256,9 @@ export class GeoService {
             source,
         };
 
-        this.logResolution(ctx, lat, lng, permanentGeoId, specificZone?.id, marketId, confidence, displayName).catch(() => {});
+        this.logResolution(ctx, lat, lng, permanentGeoId, specificZone?.id, marketId, confidence, displayName).catch((err) => {
+            Logger.warn(`Failed to log geo resolution: ${err instanceof Error ? err.message : String(err)}`, 'GeoService');
+        });
 
         this.l1Cache.set(cacheKey, { data: location, expiresAt: Date.now() + 5 * 60 * 1000 });
         return location;
@@ -302,7 +304,7 @@ export class GeoService {
             });
             await repo.save(log);
         } catch (e) {
-            // Non-blocking log error
+            Logger.warn(`Non-blocking logResolution error: ${e instanceof Error ? e.message : String(e)}`, 'GeoService');
         }
     }
 
@@ -326,7 +328,7 @@ export class GeoService {
                 };
             }
         } catch (e) {
-            console.error(`[GeoService] Geocoding failed for "${address}":`, e);
+            Logger.error(`Geocoding failed for "${address}": ${e instanceof Error ? e.message : String(e)}`, 'GeoService', e instanceof Error ? e.stack : undefined);
         }
         return { lat: 6.3654, lng: 2.4183 };
     }
@@ -452,7 +454,7 @@ export class GeoService {
                 };
             }
         } catch (e) {
-            console.error('[GeoService] Failed to check matching delivery zone:', e);
+            Logger.error(`Failed to check matching delivery zone: ${e instanceof Error ? e.message : String(e)}`, 'GeoService', e instanceof Error ? e.stack : undefined);
         }
         return null;
     }
@@ -526,7 +528,7 @@ export class GeoService {
             
             return { eligible: true, fee: finalFee };
         } catch (e) {
-            console.error('[GeoService] checkDeliveryEligibility error:', e);
+            Logger.error(`checkDeliveryEligibility error: ${e instanceof Error ? e.message : String(e)}`, 'GeoService', e instanceof Error ? e.stack : undefined);
             const fallbackSettings = await this.connection.getRepository(ctx, PlatformSettings).findOne({ where: { id: 'platform_settings' } as any });
             const globalFallbackBase = fallbackSettings?.deliveryBaseFee ?? 500;
             const fallbackBase = Math.max(baseFeeFromZone != null ? baseFeeFromZone : globalFallbackBase, globalFallbackBase);
@@ -575,7 +577,7 @@ export class GeoService {
             }
             return updated;
         } catch (e: any) {
-            console.error('[GeoService] Failed to import boundary from OSM:', e);
+            Logger.error(`Failed to import boundary from OSM: ${e?.message || e}`, 'GeoService', e?.stack);
             throw new Error(`OSM boundary import failed: ${e.message}`);
         }
     }

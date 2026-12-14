@@ -973,6 +973,11 @@ export class OptionGroupGovernanceService {
                  WHERE id = $2`,
                 [tgtId, srcId],
             );
+
+            // Deduplicate any variants on affected products that now share identical option sets
+            for (const pid of affectedProductIds) {
+                await this.deduplicateProductVariantsAfterMerge(txq, pid);
+            }
         });
 
         for (const pid of affectedProductIds) {
@@ -1187,12 +1192,94 @@ export class OptionGroupGovernanceService {
                  WHERE id = $2`,
                 [tgtId, srcId],
             );
+
+            // 5. Deduplicate any variants on affected products that now share identical option sets
+            for (const pid of affectedProductIds) {
+                await this.deduplicateProductVariantsAfterMerge(txq, pid);
+            }
         });
 
         for (const pid of affectedProductIds) {
             await this.syncProductVariantNames(ctx, pid);
         }
         return true;
+    }
+
+    /**
+     * Merges active ProductVariants of a product that share the exact same option combination
+     * after an option group/value merge. Preserves every vendor's SellerOffer (price, stock, photo)
+     * by reassigning offers to the surviving variant and soft-deleting the duplicate variant.
+     */
+    private async deduplicateProductVariantsAfterMerge(
+        txq: (sql: string, qp?: any[]) => Promise<any[]>,
+        productId: number,
+    ): Promise<void> {
+        const rows = await txq(
+            `SELECT pv.id AS "variantId",
+                    COALESCE(STRING_AGG(pvo."productOptionId"::text, ',' ORDER BY pvo."productOptionId"), '') AS "optSig",
+                    (SELECT COUNT(*) FROM seller_offer so WHERE so."productVariantId" = pv.id AND so.status = 'approved')::int AS "approvedCnt",
+                    (SELECT COUNT(*) FROM seller_offer so WHERE so."productVariantId" = pv.id)::int AS "totalCnt"
+             FROM product_variant pv
+             LEFT JOIN product_variant_options_product_option pvo ON pvo."productVariantId" = pv.id
+             WHERE pv."productId" = $1 AND pv."deletedAt" IS NULL
+             GROUP BY pv.id`,
+            [productId],
+        );
+
+        const bySig = new Map<string, Array<{ variantId: number; approvedCnt: number; totalCnt: number }>>();
+        for (const r of rows) {
+            if (!r.optSig) continue; // Only deduplicate variants that have options
+            const list = bySig.get(r.optSig) || [];
+            list.push({
+                variantId: Number(r.variantId),
+                approvedCnt: Number(r.approvedCnt || 0),
+                totalCnt: Number(r.totalCnt || 0),
+            });
+            bySig.set(r.optSig, list);
+        }
+
+        for (const [, group] of bySig.entries()) {
+            if (group.length <= 1) continue;
+            group.sort((a, b) => (b.approvedCnt - a.approvedCnt) || (b.totalCnt - a.totalCnt) || (a.variantId - b.variantId));
+            const survivorId = group[0].variantId;
+
+            for (let i = 1; i < group.length; i++) {
+                const dupId = group[i].variantId;
+                const dupOffers = await txq(
+                    `SELECT id, "vendorId", status, stock FROM seller_offer WHERE "productVariantId" = $1`,
+                    [dupId],
+                );
+                for (const offer of dupOffers) {
+                    const existingOnSurvivor = await txq(
+                        `SELECT id, status, stock FROM seller_offer WHERE "productVariantId" = $1 AND "vendorId" = $2 LIMIT 1`,
+                        [survivorId, offer.vendorId],
+                    );
+                    if (existingOnSurvivor.length === 0) {
+                        await txq(
+                            `UPDATE seller_offer SET "productVariantId" = $1, "updatedAt" = NOW() WHERE id = $2`,
+                            [survivorId, offer.id],
+                        );
+                    } else {
+                        const surv = existingOnSurvivor[0];
+                        if (surv.status !== 'approved' && offer.status === 'approved') {
+                            await txq(`DELETE FROM seller_offer WHERE id = $1`, [surv.id]);
+                            await txq(
+                                `UPDATE seller_offer SET "productVariantId" = $1, "updatedAt" = NOW() WHERE id = $2`,
+                                [survivorId, offer.id],
+                            );
+                        } else {
+                            await txq(`DELETE FROM seller_offer WHERE id = $1`, [offer.id]);
+                        }
+                    }
+                }
+
+                await txq(`DELETE FROM search_index_item WHERE "productVariantId" = $1`, [dupId]);
+                await txq(
+                    `UPDATE product_variant SET "deletedAt" = NOW(), enabled = false, "updatedAt" = NOW() WHERE id = $1`,
+                    [dupId],
+                );
+            }
+        }
     }
 
     private async syncAffectedProductVariantNames(ctx: RequestContext, entityType: 'GROUP' | 'OPTION', id: number): Promise<void> {

@@ -55,7 +55,7 @@ const registrationSchema = z.object({
     password: z.string().min(4, 'Password must be at least 4 characters'),
     confirmPassword: z.string(),
     sellerType: z.enum(['ONLINE', 'SHOP', 'ENTERPRISE']),
-    dynamicDetails: z.record(z.any()).optional(),
+    dynamicDetails: z.record(z.string(), z.any()).optional(),
 }).refine((data) => data.password === data.confirmPassword, {
     message: "Passwords don't match",
     path: ["confirmPassword"],
@@ -75,8 +75,8 @@ export function RegistrationForm({ redirectTo }: RegistrationFormProps) {
     useEffect(() => {
         const fetchFields = async () => {
             try {
-                const { registrationFields } = await query(GET_REGISTRATION_FIELDS);
-                setDynamicFields(registrationFields);
+                const { data } = await query(GET_REGISTRATION_FIELDS);
+                setDynamicFields(data.registrationFields || []);
             } catch (error) {
                 console.error("Failed to fetch dynamic fields", error);
             }
@@ -192,7 +192,7 @@ export function RegistrationForm({ redirectTo }: RegistrationFormProps) {
                                                 </FormLabel>
                                                 <FormControl>
                                                     {field.type === 'select' ? (
-                                                        <Select onValueChange={formField.onChange} defaultValue={formField.value}>
+                                                        <Select onValueChange={formField.onChange} defaultValue={formField.value as string | undefined}>
                                                             <SelectTrigger>
                                                                 <SelectValue placeholder={field.placeholder || "Select option"} />
                                                             </SelectTrigger>
@@ -207,7 +207,7 @@ export function RegistrationForm({ redirectTo }: RegistrationFormProps) {
                                                     ) : field.type === 'boolean' ? (
                                                         <div className="flex items-center space-x-2">
                                                             <Checkbox
-                                                                checked={formField.value}
+                                                                checked={Boolean(formField.value)}
                                                                 onCheckedChange={formField.onChange}
                                                             />
                                                             <label className="text-sm leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70">
@@ -220,7 +220,7 @@ export function RegistrationForm({ redirectTo }: RegistrationFormProps) {
                                                             placeholder={field.placeholder}
                                                             disabled={isPending}
                                                             {...formField}
-                                                            value={formField.value || ''}
+                                                            value={(formField.value as string) || ''}
                                                         />
                                                     )}
                                                 </FormControl>

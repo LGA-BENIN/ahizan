@@ -1,5 +1,5 @@
 import { Injectable, OnApplicationBootstrap } from '@nestjs/common';
-import { TransactionalConnection, RequestContext, Channel } from '@vendure/core';
+import { TransactionalConnection, RequestContext, Channel, Logger } from '@vendure/core';
 import { OrderStatus } from '../entities/order-status.entity';
 
 @Injectable()
@@ -57,12 +57,12 @@ export class OrderStatusService implements OnApplicationBootstrap {
                 await repo.update({ code: 'delivered' }, { vendorCanSet: false });
                 await repo.update({ code: 'cancelled' }, { vendorCanSet: true }); // Allow vendor to cancel
             } catch (innerErr) {
-                console.log('OrderStatusService: Failed to update permissions (maybe table not fully init yet).');
+                Logger.warn(`Failed to update permissions (table may not be initialized yet): ${innerErr instanceof Error ? innerErr.message : String(innerErr)}`, 'OrderStatusService');
             }
 
             const count = await repo.count();
             if (count === 0) {
-                console.log('OrderStatusService: Seeding default order statuses...');
+                Logger.info('Seeding default order statuses...', 'OrderStatusService');
                 const defaults = [
                     { code: 'pending', label: 'En attente', color: '#F59E0B', order: 1, vendorCanSet: false, isFinal: false, enabled: true },
                     { code: 'confirmed', label: 'Confirmée', color: '#3B82F6', order: 2, vendorCanSet: false, isFinal: false, enabled: true },
@@ -75,10 +75,10 @@ export class OrderStatusService implements OnApplicationBootstrap {
                 for (const d of defaults) {
                     await repo.save(repo.create(d));
                 }
-                console.log('OrderStatusService: Default statuses seeded.');
+                Logger.info('Default statuses seeded.', 'OrderStatusService');
             }
         } catch (e) {
-            console.error('OrderStatusService: Failed to seed defaults:', e);
+            Logger.error(`Failed to seed defaults: ${e instanceof Error ? e.message : String(e)}`, 'OrderStatusService', e instanceof Error ? e.stack : undefined);
         }
     }
 }

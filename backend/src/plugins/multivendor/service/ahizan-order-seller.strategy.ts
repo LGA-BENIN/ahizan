@@ -11,6 +11,7 @@ import {
     Injector,
     idsAreEqual,
     EventBus,
+    Logger,
 } from '@vendure/core';
 import { Vendor } from '../entities/vendor.entity';
 import { SellerOffer } from '../entities/seller-offer.entity';
@@ -114,7 +115,7 @@ export class AhizanOrderSellerStrategy implements OrderSellerStrategy {
                     vendorId = (bestOffer.vendor as any)?.id;
                 }
             } catch (err) {
-                console.error('[AhizanOrderSellerStrategy] Error assigning vendor to order line:', err);
+                Logger.error(`Error assigning vendor to order line: ${err instanceof Error ? err.message : String(err)}`, 'AhizanOrderSellerStrategy', err instanceof Error ? err.stack : undefined);
             }
         }
 
@@ -216,14 +217,20 @@ export class AhizanOrderSellerStrategy implements OrderSellerStrategy {
             contents.lines.push(line);
         }
 
-        // Assign shipping lines to seller channels
-        for (const shippingLine of order.shippingLines) {
+        // Assign shipping lines to seller channels (match by channel, or fall back to primary seller order)
+        const primaryContents = splitContents.values().next().value;
+        for (const shippingLine of order.shippingLines || []) {
             const methodChannels = (shippingLine.shippingMethod as any)?.channels || [];
+            let assigned = false;
             for (const [channelId, contents] of splitContents.entries()) {
                 const isForChannel = methodChannels.some((c: any) => idsAreEqual(c.id, channelId));
-                if (isForChannel || splitContents.size === 1) {
+                if (isForChannel) {
                     contents.shippingLines.push(shippingLine);
+                    assigned = true;
                 }
+            }
+            if (!assigned && primaryContents) {
+                primaryContents.shippingLines.push(shippingLine);
             }
         }
 
@@ -264,14 +271,14 @@ export class AhizanOrderSellerStrategy implements OrderSellerStrategy {
                 }
             }
         } catch (stockErr) {
-            console.error(`[AhizanOrderSellerStrategy] Error decrementing SellerOffer stock for order ${aggregateOrder.id}:`, stockErr);
+            Logger.error(`Error decrementing SellerOffer stock for order ${aggregateOrder.id}: ${stockErr instanceof Error ? stockErr.message : String(stockErr)}`, 'AhizanOrderSellerStrategy', stockErr instanceof Error ? stockErr.stack : undefined);
         }
 
         for (const sellerOrder of sellerOrders) {
             try {
                 await this.vendorService.calculateAndSaveOrderCommission(ctx, sellerOrder.id.toString());
             } catch (err) {
-                console.error(`[AhizanOrderSellerStrategy] Error calculating commission for seller order ${sellerOrder.id}:`, err);
+                Logger.error(`Error calculating commission for seller order ${sellerOrder.id}: ${err instanceof Error ? err.message : String(err)}`, 'AhizanOrderSellerStrategy', err instanceof Error ? err.stack : undefined);
             }
         }
     }
